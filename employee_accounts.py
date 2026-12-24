@@ -105,7 +105,7 @@ def lock_accounts(db):
 
 
 def save_account(db, payload, account_id=None, bootstrap=False):
-    from security import password_validation_error, _normalize_password
+    from security import password_validation_error, _normalize_password, OWNER_LINK_SETTING
     lock_accounts(db)
     old = db.execute('SELECT * FROM employee_accounts WHERE id=?', (account_id,)).fetchone() if account_id else None
     if account_id and not old:
@@ -141,6 +141,8 @@ def save_account(db, payload, account_id=None, bootstrap=False):
     now = int(time.time())
     account_id = account_id or secrets.token_hex(16)
     if old:
+        if old['role'] == 'owner':
+            db.execute('DELETE FROM app_settings WHERE setting_key=?', (OWNER_LINK_SETTING,))
         db.execute('''UPDATE employee_accounts SET login=?, display_name=?, role=?, active=?,
             password_hash=?, updated_at=? WHERE id=?''', (login, name, role, int(active), password_hash, now, account_id))
         db.execute('''UPDATE auth_sessions SET revoked_at=? WHERE token_hash IN

@@ -100,6 +100,20 @@ db.close()
     await page.locator('#employeePasswordDialog').waitFor({state:'hidden'});
     await page.reload();
     await page.waitForFunction(() => _authState.role === 'employee');
+    await page.locator('#lockButton').click();
+    await page.waitForFunction(() => !_authState.authenticated);
+    const link = execFileSync(python,['-c',`from database import connect_db
+from security import issue_owner_link
+db=connect_db()
+print(issue_owner_link(db,'owner'))
+db.commit()
+db.close()`], {env,encoding:'utf8'}).trim();
+    await page.goto(origin+'/operations#owner='+link);
+    await page.waitForFunction(() => _authState.role === 'owner');
+    assert.equal(page.url(),origin+'/operations');
+    assert(!JSON.stringify(await context.storageState()).includes(link));
+    await page.locator('#tabBtn-expiry').click();
+    assert(await page.locator('#lockModal').isHidden());
     assert.equal(pageErrors.length,0,JSON.stringify(pageErrors));
     const stored = JSON.parse(execFileSync(python,['-c',`import json; from database import connect_db; db=connect_db(); print(json.dumps([dict(x) for x in db.execute('SELECT login,role FROM employee_accounts ORDER BY login').fetchall()])); db.close()`],{env,encoding:'utf8'}));
     assert.deepEqual(stored,[{login:'owner',role:'owner'},{login:'store-employee',role:'employee'}]);

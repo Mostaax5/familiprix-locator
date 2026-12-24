@@ -48,6 +48,46 @@ def mutate(client, path, payload, csrf, method='POST'):
     return client.open(path, method=method, json=payload, base_url='https://localhost', headers={'X-CSRF-Token': csrf, 'Origin': 'https://localhost'})
 
 
+def test_owner_link_is_single_use_and_does_not_bypass_csrf(store):
+    app, db, *_ = store
+    base = 'https://localhost'
+    with app.test_request_context('/'):
+        with pytest.raises(ValueError):
+            security.issue_owner_link(db, 'employee')
+        old = security.issue_owner_link(db, 'owner')
+        token = security.issue_owner_link(db, 'owner')
+        db.commit()
+    assert token not in security._get_setting(db, security.OWNER_LINK_SETTING)
+    client = app.test_client()
+    def use(value, origin=base):
+        return client.post('/api/auth/owner-link', json={'token': value},
+                           base_url=base, headers={'Origin': origin})
+    assert use(old).status_code == 403
+    assert use(token, 'https://different.example').status_code == 403
+    result = use(token)
+    assert result.status_code == 200 and result.json['role'] == 'owner'
+    assert 'Max-Age=2592000' in result.headers['Set-Cookie']
+    assert use(token).status_code == 403
+    assert client.post('/api/test/write', base_url=base, json={}).status_code == 403
+    assert mutate(client, '/api/test/write', {}, result.json['csrf_token']).status_code == 200
+
+
+def test_link_expires_and_owner_edit_revokes_it(store):
+    app, db, owner, *_ = store
+    base = 'https://localhost'
+    with app.test_request_context('/'):
+        token = security.issue_owner_link(db, 'owner')
+        db.commit()
+    def use():
+        return app.test_client().post('/api/auth/owner-link', json={'token': token},
+                                      base_url=base, headers={'Origin': base})
+    with patch('security.time.time', return_value=security.time.time() + 3601):
+        assert use().status_code == 403
+    accounts.save_account(db, {'display_name':'Changed'}, owner['id'])
+    db.commit()
+    assert use().status_code == 403
+
+
 def test_personal_owner_session_is_browser_bound_and_revocable(store):
     app, db, *_ = store
     base = 'https://localhost'

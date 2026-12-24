@@ -129,7 +129,31 @@ function dismissLockModal() {
   _pendingLockedTab = null;
 }
 
+// A shortcut opened in an existing workspace tab may change only the fragment.
+window.addEventListener?.('hashchange', () => {
+  if (window.location.hash.startsWith('#owner=')) window.location.reload();
+});
+
 async function initializeAuth() {
+  const ownerLink = /^#owner=([A-Za-z0-9_-]{43})$/.exec(window.location?.hash || '');
+  if (ownerLink) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    try {
+      const result = await secureFetch('/api/auth/owner-link', {
+        method: 'POST', skipAuthHandling: true,
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token: ownerLink[1]}),
+      });
+      if (result.ok) {
+        _applyAuthState(await result.json());
+        return true;
+      }
+      if (result.status >= 500) throw new Error('unavailable');
+      window.alert('Ce lien est expiré ou déjà utilisé. Si cet appareil est connecté, votre session reste ouverte.');
+    } catch (_) {
+      window.alert('Connexion au magasin indisponible. Rouvrez le lien original après le rétablissement du service.');
+    }
+  }
   try {
     const response = await secureFetch('/api/auth/status', {
       cache: 'no-store',

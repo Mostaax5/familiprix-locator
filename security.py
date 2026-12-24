@@ -42,7 +42,8 @@ _LEGACY_PASSWORD_SHA256 = "1158a3823fa4014569a2b5f7f475a5539429ca8d6abcbab1d1cc7
 _INTERNAL_REQUEST_TOKEN = secrets.token_urlsafe(32)
 _AUDIT_SALT = secrets.token_bytes(32)
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-_PUBLIC_AUTH_PATHS = {"/api/auth/login", "/api/auth/status"}
+_PUBLIC_AUTH_PATHS = {"/api/auth/login", "/api/auth/status", "/api/auth/owner-link"}
+OWNER_LINK_SETTING = "single_use_owner_link_v1"
 _ROTATION_PATHS = {"/api/auth/password", "/api/auth/logout", "/api/auth/status"}
 _INTERNAL_GET_PATHS = {"/api/system/info", "/api/products", "/api/client/find"}
 _PUBLIC_API_GET_PATHS = {
@@ -564,6 +565,64 @@ def auth_status():
     except Exception:
         current_app.logger.exception("Authentication status failed")
         return _json_error("Le service se prepare. Reessayez dans un instant.", 503, "auth_unavailable")
+
+
+def issue_owner_link(db, login):
+    """Private operator CLI only. Reissuing invalidates the previous link."""
+    owner = db.execute(
+        "SELECT * FROM employee_accounts WHERE login=? AND role='owner' AND active=1",
+        (accounts.login_key(login),),
+    ).fetchone()
+    if not owner:
+        raise ValueError("Active owner required")
+    token = secrets.token_urlsafe(32)
+    _set_setting(db, OWNER_LINK_SETTING, json.dumps({
+        "id": owner["id"], "login": owner["login"], "digest": _sha256(token),
+        "password": _sha256(owner["password_hash"]), "updated": owner["updated_at"],
+        "expires": int(time.time()) + 3600,
+    }))
+    db.execute("INSERT INTO security_events (created_at, action, username, client_hash, user_agent_hash, detail_json) "
+               "VALUES (?, 'owner_link_issued', ?, '', '', '{}')", (int(time.time()), owner["login"]))
+    return token
+
+
+@auth_bp.post("/api/auth/owner-link")
+def redeem_owner_link():
+    if not request.headers.get("Origin") or not _same_origin_request():
+        return _json_error("Origine refusée.", 403, "origin_rejected")
+    invalid = _json_error("Lien expiré ou déjà utilisé.", 403, "invalid_link")
+    token = (_json_object() or {}).get("token")
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        return invalid
+    db = get_db()
+    stored = _get_setting(db, OWNER_LINK_SETTING)
+    if not stored:
+        return invalid
+    grant = json.loads(stored)
+    if not hmac.compare_digest(grant["digest"], _sha256(token)) or grant["expires"] <= time.time():
+        return invalid
+    # Only one browser can consume the grant, even on simultaneous requests.
+    accounts.lock_accounts(db)
+    consumed = db.execute("DELETE FROM app_settings WHERE setting_key=? AND setting_value=?",
+                          (OWNER_LINK_SETTING, stored))
+    if consumed.rowcount != 1:
+        db.rollback()
+        return invalid
+    owner = db.execute("SELECT * FROM employee_accounts WHERE id=? AND login=? AND role='owner' AND active=1",
+                       (grant["id"], grant["login"])).fetchone()
+    if (not owner or owner["updated_at"] != grant["updated"]
+            or not hmac.compare_digest(grant["password"], _sha256(owner["password_hash"]))
+            or grant["expires"] <= time.time()):
+        db.commit()
+        return invalid
+    raw, _, csrf, expires = _create_session(db, owner["login"], account=owner, personal=True)
+    _record_event(db, "owner_link_used", owner["login"])
+    db.commit()
+    response = jsonify(authenticated=True, account_mode=True, username=owner["login"],
+                       role=owner["role"], display_name=owner["display_name"],
+                       csrf_token=csrf, expires_at=expires)
+    _set_session_cookie(response, raw, personal=True)
+    return response
 
 
 @auth_bp.route("/api/auth/login", methods=["POST"])
