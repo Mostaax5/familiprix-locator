@@ -229,8 +229,6 @@ function setActiveTabUi(tab) {
 // ── Tab switching ─────────────────────────────────────────────────────────────
 async function switchTab(tab) {
   // Changes require a server-verified employee session.
-  // The 8h timer is fixed from unlock time — NOT refreshed on use — so the
-  // session truly expires 8h after the password was entered (one per shift).
   if (LOCKED_TABS.has(tab) && !isUnlocked()) { showLockModal(tab); return; }
   // Stop the camera/decoders when leaving — MUST include quaggaActive: Quagga
   // runs its own stream (scannerStream stays null), so without this it keeps

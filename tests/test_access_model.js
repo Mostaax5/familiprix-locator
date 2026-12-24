@@ -29,6 +29,8 @@ const resumedTabs = [];
 let protectedResetCount = 0;
 let authenticated = false;
 let loginAttempts = 0;
+let offline = false;
+const alerts = [];
 
 const context = {
   console,
@@ -69,12 +71,14 @@ const context = {
       }};
     }
     if (url === '/api/auth/logout') {
+      if (offline) throw new Error('offline');
       authenticated = false;
       return {ok: true, async json() { return {success: true}; }};
     }
     throw new Error(`Unexpected URL: ${url}`);
   },
   window: {
+    alert(message) { alerts.push(message); },
     setTimeout(callback) { callback(); },
     resetAuthenticatedAppState() { protectedResetCount += 1; },
     async resumeAuthenticatedApp(tab) { resumedTabs.push(tab); },
@@ -107,6 +111,13 @@ async function run() {
   assert.strictEqual(elements.get('tabBtn-scan').textContent, 'Scan');
 
   await lock.lockApp();
+  assert.strictEqual(alerts.length, 0);
+  elements.get('lockPasswordInput').value = 'test-only-password';
+  await lock.unlockApp();
+  offline = true;
+  await lock.lockApp();
+  assert.strictEqual(alerts.length, 1);
+  assert.strictEqual(lock.isUnlocked(), false);
   assert(elements.get('tabBtn-scan').textContent.endsWith('🔒'));
   assert(protectedResetCount >= 2, 'protected drafts should be reset without clearing public access');
   console.log('access model tests passed');

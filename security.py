@@ -33,6 +33,7 @@ SESSION_COOKIE = "familiprix_session"
 HOST_SESSION_COOKIE = "__Host-familiprix_session"
 SESSION_TTL_SECONDS = 8 * 60 * 60
 SESSION_IDLE_SECONDS = 30 * 60
+PERSONAL_SESSION_SECONDS = 30 * 24 * 60 * 60
 PASSWORD_SETTING = "auth_password_hash_v1"
 
 # Historical marker only: the public browser-lock digest is never accepted for
@@ -208,14 +209,14 @@ def record_security_event(db, action: str, username: str = "", detail=None):
     _record_event(db, action, username, detail)
 
 
-def _create_session(db, username: str, account=None):
+def _create_session(db, username: str, account=None, *, personal=False):
     now = int(time.time())
     raw_token = secrets.token_urlsafe(32)
     csrf_token = secrets.token_urlsafe(32)
     token_hash = _sha256(raw_token)
     password_hash, _rotation_required, _source = _password_record(db)
     password_fingerprint = _sha256(account["password_hash"] if account else password_hash)
-    expires_at = now + SESSION_TTL_SECONDS
+    expires_at = now + (PERSONAL_SESSION_SECONDS if personal else SESSION_TTL_SECONDS)
     db.execute(
         """
         INSERT INTO auth_sessions
@@ -252,10 +253,13 @@ def _load_session():
     session = dict(row)
     now = int(time.time())
     last_seen = int(session.get("last_seen") or session.get("created_at") or 0)
+    # The server-issued lifetime is fixed at login, never extended by activity.
+    expires_at = int(session.get("expires_at") or 0)
+    personal = expires_at - int(session["created_at"]) == PERSONAL_SESSION_SECONDS
     if (
         int(session.get("revoked_at") or 0)
-        or int(session.get("expires_at") or 0) <= now
-        or last_seen <= now - SESSION_IDLE_SECONDS
+        or expires_at <= now
+        or (not personal and last_seen <= now - SESSION_IDLE_SECONDS)
     ):
         if not int(session.get("revoked_at") or 0):
             db.execute(
@@ -312,11 +316,11 @@ def _session_cookie_name() -> str:
     return HOST_SESSION_COOKIE if current_app.config.get("AUTH_COOKIE_SECURE") else SESSION_COOKIE
 
 
-def _set_session_cookie(response, raw_token: str):
+def _set_session_cookie(response, raw_token: str, *, personal=False):
     response.set_cookie(
         _session_cookie_name(),
         raw_token,
-        max_age=SESSION_TTL_SECONDS,
+        max_age=PERSONAL_SESSION_SECONDS if personal else SESSION_TTL_SECONDS,
         secure=bool(current_app.config.get("AUTH_COOKIE_SECURE")),
         httponly=True,
         samesite="Strict",
@@ -634,8 +638,15 @@ def auth_login():
             (username, str(now)),
         )
         _prune_auth_data(db)
-        raw_token, token_hash, csrf_token, expires_at = _create_session(db, username, account=account)
-        _record_event(db, "login", username, {"rotation_required": rotation_required})
+        personal = (
+            body.get("personal_device") is True
+            and not rotation_required
+            and (not account_mode or account["role"] == "owner")
+        )
+        raw_token, token_hash, csrf_token, expires_at = _create_session(
+            db, username, account=account, personal=personal
+        )
+        _record_event(db, "login", username, {"rotation_required": rotation_required, "personal_device": personal})
         db.commit()
     except Exception:
         try:
@@ -660,7 +671,7 @@ def auth_login():
         "role": account["role"] if account else "legacy",
         "display_name": account["display_name"] if account else username,
     })
-    _set_session_cookie(response, raw_token)
+    _set_session_cookie(response, raw_token, personal=personal)
     return response
 
 

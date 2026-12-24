@@ -102,7 +102,13 @@ function showLockModal(pendingTab) {
   modal.style.display = 'flex';
   const error = document.getElementById('lockError');
   if (error) error.textContent = '';
-  window.setTimeout(() => document.getElementById('lockPasswordInput')?.focus(), 60);
+  const hint = document.getElementById('personalDeviceHint');
+  if (hint) hint.textContent = _authState.accountMode
+    ? 'Propriétaire uniquement, sur un appareil personnel'
+    : 'Sur mon appareil personnel uniquement';
+  const login = document.getElementById('employeeLogin');
+  const field = _authState.accountMode && !login?.value ? login : document.getElementById('lockPasswordInput');
+  window.setTimeout(() => field?.focus(), 60);
 }
 
 function closeLockModal() {
@@ -116,6 +122,8 @@ function dismissLockModal() {
   if (modal) modal.style.display = 'none';
   const input = document.getElementById('lockPasswordInput');
   if (input) input.value = '';
+  const personal = document.getElementById('personalDevice');
+  if (personal) personal.checked = false;
   const error = document.getElementById('lockError');
   if (error) error.textContent = '';
   _pendingLockedTab = null;
@@ -160,6 +168,7 @@ async function unlockApp() {
   try {
     const credentials = JSON.stringify({
       password: passwordInput.value,
+      personal_device: document.getElementById('personalDevice')?.checked === true,
       username: _authState.accountMode ? (document.getElementById('employeeLogin')?.value || '').trim() : _savedEditorName(),
     });
     let response = null;
@@ -181,7 +190,7 @@ async function unlockApp() {
     if (!response.ok || !data.authenticated) {
       const unavailable = response.status >= 500 || data.code === 'auth_unavailable';
       if (error) error.textContent = unavailable
-        ? 'Le Plan se prepare. Reessayez dans un instant.'
+        ? 'Connexion au magasin indisponible. Réessayez dans un instant.'
         : (data.error || 'Mot de passe incorrect.');
       passwordInput.focus();
       return;
@@ -199,21 +208,26 @@ async function unlockApp() {
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = 'Deverrouiller';
+      button.textContent = 'Déverrouiller';
     }
   }
 }
 
 async function lockApp() {
+  let confirmed = !isUnlocked();
   try {
-    if (isUnlocked()) {
-      await secureFetch('/api/auth/logout', {method: 'POST', skipAuthHandling: true});
+    if (!confirmed) {
+      const response = await secureFetch('/api/auth/logout', {method: 'POST', skipAuthHandling: true});
+      confirmed = response.ok || response.status === 401;
     }
   } catch (_) {
-    // Local cleanup still runs if the network is unavailable.
+    // Hide the protected UI even when the server cannot revoke the cookie.
   }
   _clearAuthState();
   clearSensitiveBrowserData();
+  if (!confirmed) {
+    window.alert('Déconnexion non confirmée. Ce navigateur peut rester connecté. Une fois en ligne, rechargez la page et déconnectez-vous avant de partager cet appareil.');
+  }
 }
 
 function handleAuthFailure() {

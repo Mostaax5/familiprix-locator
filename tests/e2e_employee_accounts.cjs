@@ -61,8 +61,14 @@ db.close()
     await page.locator('#tabBtn-add').click();
     await page.locator('#employeeLogin').fill('owner');
     await page.locator('#lockPasswordInput').fill(password);
+    assert.equal(await page.locator('#personalDevice').isChecked(), false);
+    await page.locator('#personalDevice').check();
     await page.locator('#lockLoginButton').click();
     await page.waitForFunction(() => _authState.role === 'owner');
+    assert(await page.evaluate(() => _authState.expiresAt * 1000 - Date.now() > 29 * 86400000));
+    await page.reload();
+    await page.waitForFunction(() => _authState.role === 'owner');
+    assert(await page.locator('#lockModal').isHidden());
     await page.locator('#settingsToggle').click();
     await page.locator('#employeeManageButton').waitFor({state:'visible'});
     await page.locator('#employeeManageButton').click();
@@ -79,6 +85,7 @@ db.close()
     await page.locator('#lockButton').click();
     await page.waitForFunction(() => !_authState.authenticated);
     await page.locator('#tabBtn-add').click();
+    assert.equal(await page.locator('#personalDevice').isChecked(), false);
     await page.locator('#employeeLogin').fill('store-employee');
     await page.locator('#lockPasswordInput').fill(password);
     await page.locator('#lockLoginButton').click();

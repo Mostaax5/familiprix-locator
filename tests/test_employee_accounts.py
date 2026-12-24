@@ -48,6 +48,50 @@ def mutate(client, path, payload, csrf, method='POST'):
     return client.open(path, method=method, json=payload, base_url='https://localhost', headers={'X-CSRF-Token': csrf, 'Origin': 'https://localhost'})
 
 
+def test_personal_owner_session_is_browser_bound_and_revocable(store):
+    app, db, *_ = store
+    base = 'https://localhost'
+    client = app.test_client()
+    response = client.post('/api/auth/login', base_url=base, json={
+        'username': 'owner', 'password': PASSWORD, 'personal_device': True,
+    })
+    assert response.status_code == 200
+    assert 'Max-Age=2592000' in response.headers['Set-Cookie']
+    assert 'HttpOnly' in response.headers['Set-Cookie']
+    assert not app.test_client().get('/api/auth/status', base_url=base).json['authenticated']
+    assert client.post('/api/test/write', base_url=base, json={}).status_code == 403
+    with patch('security.time.time', return_value=response.json['expires_at'] - 86400):
+        status = client.get('/api/auth/status', base_url=base).json
+        assert status['authenticated'] and status['role'] == 'owner'
+        assert status['expires_at'] == response.json['expires_at']
+        assert mutate(client, '/api/auth/logout', {}, status['csrf_token']).status_code == 200
+    assert db.execute('SELECT revoked_at FROM auth_sessions').fetchone()['revoked_at'] > 0
+    assert not client.get('/api/auth/status', base_url=base).json['authenticated']
+
+
+@pytest.mark.parametrize('username, personal, lifetime', [
+    ('owner', True, security.PERSONAL_SESSION_SECONDS),
+    ('owner', 'true', security.SESSION_TTL_SECONDS),
+    ('owner', False, security.SESSION_TTL_SECONDS),
+    ('employee', True, security.SESSION_TTL_SECONDS),
+    ('viewer', True, security.SESSION_TTL_SECONDS),
+])
+def test_only_owner_can_opt_into_longer_session(store, username, personal, lifetime):
+    app, db, *_ = store
+    client = app.test_client()
+    base = 'https://localhost'
+    response = client.post('/api/auth/login', base_url=base, json={
+        'username': username, 'password': PASSWORD, 'personal_device': personal,
+    })
+    start = db.execute('SELECT created_at FROM auth_sessions').fetchone()['created_at']
+    assert response.json['expires_at'] == start + lifetime
+    with patch('security.time.time', return_value=start + security.SESSION_IDLE_SECONDS + 1):
+        status = client.get('/api/auth/status', base_url=base).json
+        assert status['authenticated'] == (lifetime == security.PERSONAL_SESSION_SECONDS)
+    with patch('security.time.time', return_value=start + lifetime):
+        assert not client.get('/api/auth/status', base_url=base).json['authenticated']
+
+
 def test_accounts_reject_shared_password_and_unknown_username(store):
     app, db, *_ = store
     with patch('security._verify_password') as legacy:
