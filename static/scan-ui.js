@@ -62,11 +62,62 @@ function updateRayonSideOptions() {
   if ([...select.options].some(o => o.value === current)) select.value = current;
 }
 
+let scanTarget = '';
+const reviewedScanPositions = new Map();
+
+function placementIdentity(p) {
+  return Object.fromEntries(['aisle','side','section','shelf','position','barcode'].map(k => [k,p[k]]));
+}
+let scanSaving = false;
+let scanLookupVersion = 0;
+
+function resetScanLookup() {
+  scanLookupVersion++;
+  reviewedScanPositions.clear();
+  scanTarget = '';
+  pendingLookupProduct = pendingLookupAssist = currentScanProduct = null;
+  lastLookedUpBarcode = activeLookupBarcode = '';
+  document.getElementById('scanResult').textContent = '';
+}
+
+function currentScanTarget() {
+  return JSON.stringify([document.getElementById('scanInput').value.trim(), rayonCtx.aisle,
+    rayonCtx.side, rayonCtx.section, rayonCtx.shelf, nextRayonPosition()]);
+}
+
+async function savePlacement(payload, move=false) {
+  if (scanSaving) return null;
+  if (!scanTarget || scanTarget !== currentScanTarget()
+      || !barcodeExactVariants(activeLookupBarcode).has(payload.barcode)
+      || String(payload.position) !== nextRayonPosition()) {
+    resetScanLookup();
+    document.getElementById('scanResult').innerHTML =
+      '<div class="msg warning">Le code ou la position a changé. Vérifiez de nouveau le code.</div>';
+    return null;
+  }
+  scanSaving = true;
+  const version = scanLookupVersion;
+  const controls = document.querySelectorAll('#scan input:enabled, #scan select:enabled, #scan button:enabled');
+  controls.forEach(el => el.disabled = true);
+  try {
+    const data = await (move ? apiUpdateProduct(payload) : apiAddProduct(payload));
+    if (version !== scanLookupVersion) {
+      if (data.product) upsertCachedProduct(data.product);
+      return null;
+    }
+    return data;
+  } finally {
+    controls.forEach(el => el.disabled = false);
+    scanSaving = false;
+  }
+}
+
 function updateRayonCtx() {
   rayonCtx.aisle   = (document.getElementById('rayonAisle')?.value   || '').trim();
   rayonCtx.side    =  document.getElementById('rayonSide')?.value    || 'Gauche';
   rayonCtx.section = (document.getElementById('rayonSection')?.value || '1').trim() || '1';
   rayonCtx.shelf   = (document.getElementById('rayonShelf')?.value   || '').trim();
+  if (scanTarget && scanTarget !== currentScanTarget()) resetScanLookup();
   updateRayonShelfOptions();   // refresh the tablette/accroche list for this côté+section
   const badge = document.getElementById('rayonBadge');
   if (!badge) return;
@@ -99,6 +150,8 @@ function rayonLabel() {
 function startScanAt(aisle, side, section, shelf) {
   if (typeof requireEditorSession === 'function' && !requireEditorSession('scanner')) return;
   if (typeof switchTab === 'function') switchTab('scan');
+  const pos = document.getElementById('rayonStartPos');
+  if (pos) pos.value = '';
   const aEl = document.getElementById('rayonAisle'); if (aEl) aEl.value = String(aisle);
   updateRayonSideOptions();   // rebuild côté/façade/présentoir options for this allée
   const sEl  = document.getElementById('rayonSide');    if (sEl)  sEl.value  = String(side);
@@ -239,7 +292,8 @@ async function addProductToCurrentRayon(productId, position) {
     aisle: rayonCtx.aisle, side: rayonCtx.side, section: rayonCtx.section || '1',
     shelf: rayonCtx.shelf, position
   };
-  const data = await apiAddProduct(payload);
+  const data = await savePlacement(payload);
+  if (!data) return;
   if (data.success !== false && !data.error) {
     if (data.product) upsertCachedProduct(normalizeProduct(data.product));
     // The server already returned the updated row (upserted above) — no need to
@@ -260,7 +314,10 @@ async function moveProductToCurrentRayon(productId, position) {
     aisle: rayonCtx.aisle, side: rayonCtx.side, section: rayonCtx.section || '1',
     shelf: rayonCtx.shelf, position
   };
-  const data = await apiUpdateProduct(payload);
+  payload.move_from = reviewedScanPositions.get(productId);
+  if (!payload.move_from) return;
+  const data = await savePlacement(payload, true);
+  if (!data) return;
   if (data.success !== false && !data.error) {
     if (data.product) upsertCachedProduct(normalizeProduct(data.product));
     // The server already returned the updated row (upserted above) — no need to
@@ -307,22 +364,27 @@ async function lookupScanFromInput(force=false, barcodeOverride='') {
   const div = document.getElementById('scanResult');
   if (!barcode) return;
   if (document.getElementById('scanInput').value.trim() !== barcode) setScannedBarcode(barcode);
+  if (scanSaving || (!force && barcode === lastLookedUpBarcode)) return;
+  resetScanLookup();
+  if (!/^\d{6,14}$/.test(barcode)) {
+    div.innerHTML = '<div class="msg error">Vérifiez le code-barres complet.</div>';
+    return;
+  }
   activeLookupBarcode = barcode;
-  if (!force && barcode === lastLookedUpBarcode) return;
+  scanTarget = currentScanTarget();
   lastLookedUpBarcode = barcode;
 
   // Require rayon context
   if (!rayonCtx.aisle || !rayonCtx.shelf) {
     div.innerHTML = `<div class="msg error" style="font-weight:600">
-      Définissez d’abord l Allée et la Tablette dans "Rayon en cours" ci-dessus, puis scannez.
+      Choisissez une allée et une tablette, puis vérifiez le code.
     </div>`;
     return;
   }
 
   // Find all entries with this barcode in the local cache
-  const allMatches = allProductsCache.filter(p =>
-    p.barcode && build_barcode_candidates_js(barcode).includes(String(p.barcode).replace(/\s/g,''))
-  );
+  const candidates = barcodeExactVariants(barcode);
+  const allMatches = allProductsCache.filter(p => candidates.has(p.barcode));
 
   const atCurrentRayon = allMatches.find(p =>
     String(p.aisle) === rayonCtx.aisle && p.side === rayonCtx.side &&
@@ -345,16 +407,21 @@ async function lookupScanFromInput(force=false, barcodeOverride='') {
     if (navigator.vibrate) navigator.vibrate([40, 20, 40]);
     // Resume scanning shortly (so a stray re-scan isn't stuck), but keep the
     // "Ajouter encore" button visible so they can add another facing anytime.
-    window.setTimeout(() => { lastLookedUpBarcode = ''; resumeScanning(); }, 2500);
+    const version = scanLookupVersion;
+    window.setTimeout(() => {
+      if (version === scanLookupVersion && !scanSaving) { lastLookedUpBarcode = ''; resumeScanning(); }
+    }, 2500);
     return;
   }
 
   if (allMatches.length > 0) {
     // Found at other location(s) — offer multi-location options
     currentScanProduct = allMatches[0];
+    allMatches.forEach(p => reviewedScanPositions.set(p.id, placementIdentity(p)));
     const nextPos = nextRayonPosition();
     const otherLocs = allMatches.map(p =>
-      `<div class="barcode-text">→ Allée ${esc(p.aisle)} — ${esc(sideStaffLabel(p.side))} — Section ${esc(p.section||'1')} — Tablette ${esc(p.shelf)} — Pos. ${esc(p.position)}</div>`
+      `<div class="barcode-text">→ Allée ${esc(p.aisle)} — ${esc(sideStaffLabel(p.side))} — Section ${esc(p.section||'1')} — Tablette ${esc(p.shelf)} — Pos. ${esc(p.position)}</div>
+       <button class="btn btn-outline btn-inline" onclick="moveProductToCurrentRayon(${p.id},'${nextPos}')">Déplacer depuis cette position</button>`
     ).join('');
     div.innerHTML = `<div class="card">
       <div class="pill">Produit trouvé — autre emplacement</div>
@@ -370,7 +437,6 @@ async function lookupScanFromInput(force=false, barcodeOverride='') {
       ${scanPlanoControlsHtml()}
       <div class="btn-row">
         <button class="btn" onclick="addProductToCurrentRayon(${allMatches[0].id},'${nextPos}')">+ Ajouter ici aussi</button>
-        <button class="btn btn-outline" onclick="moveProductToCurrentRayon(${allMatches[0].id},'${nextPos}')">Déplacer ici</button>
       </div>
     </div>`;
     return;
@@ -380,13 +446,17 @@ async function lookupScanFromInput(force=false, barcodeOverride='') {
   showOnlineLookupForm(barcode);
 }
 
-function build_barcode_candidates_js(barcode) {
-  const raw = String(barcode || '').trim();
-  const digits = raw.replace(/\D/g, '');
-  const candidates = new Set([raw, digits]);
-  if (digits.length === 13 && digits.startsWith('0')) candidates.add(digits.slice(1));
-  if (digits.length === 12) candidates.add('0' + digits);
-  return [...candidates].filter(Boolean);
+function reviseScanDetails(identityChanged) {
+  pendingLookupAssist = null;
+  renderLookupAssistPreview();
+  if (!identityChanged || !pendingLookupProduct) return;
+  const description = document.getElementById('scanProductDescription');
+  if (description.value === pendingLookupProduct.description) description.value = '';
+  pendingLookupProduct = null;
+  document.getElementById('scanConfirmMatch')?.parentElement.remove();
+  document.getElementById('lookupImageWrap').textContent = '';
+  document.getElementById('lookupSource').textContent = '';
+  document.getElementById('lookupStatus').textContent = 'Fiche corrigée manuellement. Vérifiez les détails sur l’emballage.';
 }
 
 function showOnlineLookupForm(barcode) {
@@ -396,27 +466,27 @@ function showOnlineLookupForm(barcode) {
   pendingLookupAssist = null;
   div.innerHTML = `<div class="card">
     <div class="pill">Nouveau produit</div>
-    <div id="lookupStatus" class="msg info">Recherche dans UPC Item DB, EAN Search, Open Food/Beauty/Drug/Products Facts, Barcode Lookup, Go UPC et sites pharmacies...</div>
+    <div id="lookupStatus" class="msg info">Recherche de la fiche produit…</div>
     <div style="display:flex;gap:10px;align-items:flex-start;margin-top:10px">
       <div id="lookupImageWrap"></div>
       <div style="flex:1">
         <div class="field">
           <label class="label" for="scanProductName">Nom du produit</label>
-          <input type="text" id="scanProductName" value="" placeholder="Nom a confirmer"/>
+          <input type="text" id="scanProductName" oninput="reviseScanDetails(true)" value="" placeholder="Nom a confirmer"/>
         </div>
         <div class="field">
           <label class="label" for="scanProductBrand">Marque</label>
-          <input type="text" id="scanProductBrand" value="" placeholder="Marque"/>
+          <input type="text" id="scanProductBrand" oninput="reviseScanDetails(true)" value="" placeholder="Marque"/>
           <div class="tool-row" style="margin-top:4px;gap:4px">
-            <button class="btn btn-outline btn-inline" style="font-size:11px;padding:2px 8px;border-color:#c8102e;color:#c8102e" onclick="document.getElementById('scanProductBrand').value='Biomedic'">★ Biomedic</button>
-            <button class="btn btn-outline btn-inline" style="font-size:11px;padding:2px 8px;border-color:#c8102e;color:#c8102e" onclick="document.getElementById('scanProductBrand').value='Essentiel'">★ Essentiel</button>
+            <button class="btn btn-outline btn-inline" style="font-size:11px;padding:2px 8px;border-color:#c8102e;color:#c8102e" onclick="document.getElementById('scanProductBrand').value='Biomedic';reviseScanDetails(true)">★ Biomedic</button>
+            <button class="btn btn-outline btn-inline" style="font-size:11px;padding:2px 8px;border-color:#c8102e;color:#c8102e" onclick="document.getElementById('scanProductBrand').value='Essentiel';reviseScanDetails(true)">★ Essentiel</button>
           </div>
         </div>
       </div>
     </div>
     <div class="field">
       <label class="label" for="scanProductDescription">Description</label>
-      <input type="text" id="scanProductDescription" value="" placeholder="Description"/>
+      <input type="text" id="scanProductDescription" oninput="reviseScanDetails(false)" value="" placeholder="Description"/>
     </div>
     ${scanPlanoControlsHtml()}
     <div id="lookupSource" class="barcode-text"></div>
@@ -436,6 +506,7 @@ function showOnlineLookupForm(barcode) {
 }
 
 async function hydrateOnlineLookup(barcode) {
+  const version = scanLookupVersion;
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 9000);
   let lookupProduct = null;
@@ -444,16 +515,28 @@ async function hydrateOnlineLookup(barcode) {
     if (lookupData.found) lookupProduct = lookupData.product;
   } catch (e) {}
   window.clearTimeout(timeoutId);
-  if (activeLookupBarcode !== barcode) return;
+  if (version !== scanLookupVersion || activeLookupBarcode !== barcode || scanSaving) return;
   const status = document.getElementById('lookupStatus');
   if (!status) return;
   if (lookupProduct) {
+    const manuallyEdited = ['scanProductName','scanProductBrand','scanProductDescription']
+      .some(id => document.getElementById(id).value.trim());
+    if (manuallyEdited) {
+      status.textContent = 'Saisie manuelle conservée. Vérifiez les informations sur l’emballage.';
+      return;
+    }
     pendingLookupProduct = lookupProduct;
     if (!document.getElementById('scanProductName').value.trim()) document.getElementById('scanProductName').value = lookupProduct.name || '';
     if (!document.getElementById('scanProductBrand').value.trim()) document.getElementById('scanProductBrand').value = lookupProduct.brand || '';
     if (!document.getElementById('scanProductDescription').value.trim()) document.getElementById('scanProductDescription').value = lookupProduct.description || '';
-    status.className = 'msg success';
-    status.textContent = `Produit trouvé dans ${lookupProduct.source || 'le catalogue'}.`;
+    if (lookupProduct.unverified_suggestion || lookupProduct.verification_status === 'requires_review') {
+      const approval = document.createElement('label');
+      approval.className = 'lookup-approval';
+      approval.innerHTML = '<input id="scanConfirmMatch" type="checkbox"> Fiche externe conforme à cet emballage';
+      document.getElementById('lookupSource').after(approval);
+    }
+    status.className = 'msg info';
+    status.textContent = `${lookupProduct.source || 'Fiche proposée'} · À confirmer sur l’emballage.`;
     const sourceUrl = safeHttpUrl(lookupProduct.source_url);
     const imageUrl = safeHttpUrl(lookupProduct.image_url);
     document.getElementById('lookupSource').innerHTML = sourceUrl ? `Source: <a href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(sourceUrl)}</a>` : '';
@@ -461,7 +544,7 @@ async function hydrateOnlineLookup(barcode) {
   } else {
     pendingLookupProduct = null;
     status.className = 'msg error';
-    status.textContent = 'Introuvable dans toutes les bases. Remplissez manuellement — marque maison? Utilisez les boutons Biomedic / Essentiel.';
+    status.textContent = 'Fiche indisponible. Saisissez le nom indiqué sur l’emballage.';
   }
 }
 
@@ -473,7 +556,9 @@ async function generateLookupAssist() {
     return;
   }
   if (status) status.textContent = 'Generation en cours...';
+  const version = scanLookupVersion;
   const result = await apiGenerateProductAssist(payload);
+  if (version !== scanLookupVersion || JSON.stringify(payload) !== JSON.stringify(currentLookupAssistPayload())) return;
   if (!result.success || !result.assist) {
     pendingLookupAssist = null;
     renderLookupAssistPreview();
@@ -526,8 +611,14 @@ async function confirmNewProduct() {
     document.getElementById('scanResult').insertAdjacentHTML('beforeend', '<div class="msg error">Code requis.</div>');
     return;
   }
+  const approval = document.getElementById('scanConfirmMatch');
+  if (pendingLookupProduct && approval && !approval.checked) {
+    approval.focus();
+    document.getElementById('lookupStatus').textContent = 'Confirmez la fiche ou enregistrez le code seul.';
+    return;
+  }
   const pos = nextRayonPosition();
-  const data = await apiAddProduct({
+  const data = await savePlacement({
     name, brand, description,
     image_url: pendingLookupProduct?.image_url || '',
     source_url: pendingLookupProduct?.source_url || '',
@@ -543,6 +634,7 @@ async function confirmNewProduct() {
     aisle: rayonCtx.aisle, side: rayonCtx.side, section: rayonCtx.section || '1',
     shelf: rayonCtx.shelf, position: pos
   });
+  if (!data) return;
   if (data.success !== false && !data.error) {
     if (data.product) upsertCachedProduct(normalizeProduct(data.product));
     // The server already returned the updated row (upserted above) — no need to
@@ -560,11 +652,9 @@ async function confirmUnknownProduct() {
   if (!barcode) return;
   const pos = nextRayonPosition();
   const placeholderName = `A identifier - ${barcode}`;
-  const data = await apiAddProduct({
+  const data = await savePlacement({
     name: placeholderName, brand: '',
-    description: 'A identifier',
-    image_url: pendingLookupProduct?.image_url || '',
-    source_url: pendingLookupProduct?.source_url || '',
+    description: '', image_url: '', source_url: '',
     search_terms: '', usage_notes: '', alternative_suggestions: '',
     barcode,
     is_plano: document.getElementById('scanIsPlano')?.checked ? 1 : 0,
@@ -572,6 +662,7 @@ async function confirmUnknownProduct() {
     aisle: rayonCtx.aisle, side: rayonCtx.side, section: rayonCtx.section || '1',
     shelf: rayonCtx.shelf, position: pos
   });
+  if (!data) return;
   if (data.success !== false && !data.error) {
     if (data.product) upsertCachedProduct(normalizeProduct(data.product));
     // The server already returned the updated row (upserted above) — no need to
@@ -584,6 +675,7 @@ async function confirmUnknownProduct() {
 }
 
 function finishConfirmed(message, brand, filledPos) {
+  resetScanLookup();
   document.getElementById('scanInput').value = '';
   persistScanDraft();
   lastLookedUpBarcode = '';

@@ -62,6 +62,8 @@ db.close()
     await page.locator('#employeeLogin').fill('owner');
     await page.locator('#lockPasswordInput').fill(password);
     await page.locator('#lockLoginButton').click();
+    await page.waitForFunction(() => _authState.role === 'owner');
+    await page.locator('#settingsToggle').click();
     await page.locator('#employeeManageButton').waitFor({state:'visible'});
     await page.locator('#employeeManageButton').click();
     await page.locator('#employeeAccountLogin').fill('store-employee');
@@ -81,6 +83,7 @@ db.close()
     await page.locator('#lockPasswordInput').fill(password);
     await page.locator('#lockLoginButton').click();
     await page.waitForFunction(() => _authState.role === 'employee');
+    await page.locator('#settingsToggle').click();
     assert(await page.locator('#employeeManageButton').isHidden());
     assert.equal(await page.evaluate(async () => (await fetch('/api/admin/employees')).status),403);
     await page.locator('#employeePasswordButton').click();

@@ -100,14 +100,14 @@ async function apiSearchReference(query, limit=40, field='') {
   }
 }
 
-async function apiGetProductByBarcode(barcode) {
-  const {res, data} = await apiFetch(`/api/products/barcode/${encodeURIComponent(barcode)}`);
+async function apiGetProductByBarcode(barcode, all=false) {
+  const {res, data} = await apiFetch(`/api/products/barcode/${encodeURIComponent(barcode)}${all ? "?locations=all" : ""}`);
   if (!res.ok) {
     const error = new Error(res.status === 404 ? 'not-found' : 'barcode-fetch');
     error.status = res.status;
     throw error;
   }
-  return normalizeProduct(data);
+  return all ? data.map(normalizeProduct) : normalizeProduct(data);
 }
 
 async function apiGetExpiryProduct(barcode, store='default') {
@@ -123,9 +123,10 @@ async function apiGetExpiryProduct(barcode, store='default') {
   return data;
 }
 
-async function apiGetExpiryBoard(store='default') {
+async function apiGetExpiryBoard(store='default', q='', filter='all', offset=0) {
+  const params = new URLSearchParams({store, q, filter, offset, limit:50});
   const {res, data} = await apiFetch(
-    `/api/expiry?store=${encodeURIComponent(store)}&limit=1000`
+    `/api/expiry?${params}`
   );
   if (!res.ok) throw new Error(data?.error || 'Impossible de charger le tableau.');
   return data;

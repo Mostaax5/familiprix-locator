@@ -453,13 +453,11 @@ function ensureBarcodeSearchIndexes() {
 
 function barcodeExactVariants(digits) {
   const values = new Set([digits]);
-  if (digits.length === 13 && digits.startsWith('0')) values.add(digits.slice(1));
-  if (digits.length === 12) values.add(`0${digits}`);
-  if (digits.length === 14 && digits.startsWith('00')) values.add(digits.slice(2));
-  const stripped = digits.replace(/^0+/, '');
-  if (stripped) {
-    values.add(stripped);
-    if (stripped.length === 12) values.add(`0${stripped}`);
+  if (![8,12,13,14].includes(digits.length) || !/^\d+$/.test(digits)) return values;
+  if (typeof validateRetailBarcode === 'function' && !validateRetailBarcode(digits)) return values;
+  const gtin = digits.padStart(14, '0');
+  for (const length of [8,12,13,14]) {
+    if (!/[1-9]/.test(gtin.slice(0, 14 - length))) values.add(gtin.slice(-length));
   }
   return values;
 }
@@ -667,7 +665,7 @@ function onSearchFieldChange() {
       clinical_id: 'Identifiant clinique…',
     };
     input.placeholder = placeholders[getSearchField()]
-      || 'Nom, identifiant ou derniers chiffres…';
+      || 'Nom, UPC ou 4 chiffres';
   }
   doSearch();
 }
@@ -774,28 +772,93 @@ function startReferenceImagePolling(products) {
   poll(0);
 }
 
+let browseFilter = null;
+let browseLimit = 20;
+const aisleOrder = new Intl.Collator('fr-CA', {numeric:true, sensitivity:'base'});
+
+function browseProducts(filter, limit=20) {
+  browseFilter = filter;
+  browseLimit = limit;
+  document.getElementById('searchInput').value = '';
+  doSearch();
+}
+
 function filterByHomeBrand(brand) {
-  const products = allProductsCache.filter(p => brand ? p.brand?.toLowerCase().startsWith(brand.toLowerCase()) : isHomeBrand(p.brand));
-  const div = document.getElementById('searchResults');
-  if (!products.length) {
-    div.innerHTML = `<div class="empty">Aucun produit ${esc(brand || 'marque maison')} cartographie pour le moment.</div>`;
+  browseProducts(browseFilter?.brand === brand ? null : {brand});
+}
+
+function refreshSearchView(ready=false) {
+  if (document.getElementById('searchInput')?.value.trim()) doSearch();
+  else renderAisleBrowser(ready);
+}
+
+function packageKey(product) {
+  const code = String(product.barcode || '').trim();
+  if (!code) return product;
+  return typeof validateRetailBarcode === 'function' && validateRetailBarcode(code) && /^\d+$/.test(code) ? code.padStart(14, '0') : code;
+}
+
+function renderAisleBrowser(ready=false) {
+  const target = document.getElementById('aisleBrowser');
+  if (!target) return;
+  document.querySelectorAll('.brand-filters button').forEach((btn,i) =>
+    btn.setAttribute('aria-pressed', String(browseFilter?.brand === ['Essentiel','Biomedic',''][i])));
+  if (browseFilter) {
+    const {aisle,brand} = browseFilter;
+    const entries = allProductsCache.filter(p => aisle != null ? p.aisle === aisle :
+      brand ? p.brand?.toLowerCase().startsWith(brand.toLowerCase()) : isHomeBrand(p.brand));
+    const fields = ['aisle','side','section','shelf','position'];
+    entries.sort((a,b) => {
+      for (const field of fields) {
+        const diff = aisleOrder.compare(a[field],b[field]);
+        if (diff) return diff;
+      }
+      return 0;
+    });
+    const title = aisle != null ? 'Allée ' + aisle : brand || 'Marques maison';
+    const groups = groupPackages(entries);
+    const visible = groups.slice(0,browseLimit).flat();
+    target.innerHTML = `<div class="browse-heading"><h3>${esc(title)} · ${groups.length}</h3>
+      <button class="back-link" onclick="browseProducts(null)">${uiIcon('arrow-left')} Toutes les allées</button></div>
+      ${visible.length ? groupAndRenderSearchResults(visible) : '<p>Aucun produit placé.</p>'}
+      ${groups.length > browseLimit ? '<button class="btn btn-outline" onclick="browseProducts(browseFilter,browseLimit+20)">Voir la suite</button>' : ''}`;
     return;
   }
-  const sorted = [...products].sort((a, b) => {
-    const aKey = [a.aisle, a.side, a.section, a.shelf, a.position].join('-');
-    const bKey = [b.aisle, b.side, b.section, b.shelf, b.position].join('-');
-    return aKey.localeCompare(bKey);
+  const aisles = new Map();
+  const packages = new Set();
+  for (const p of allProductsCache) {
+    if (!p.aisle || p.catalog_only) continue;
+    if (!aisles.has(p.aisle)) aisles.set(p.aisle, {items:new Set(),brands:new Map()});
+    const {items,brands} = aisles.get(p.aisle);
+    const key = packageKey(p);
+    packages.add(key);
+    if (items.has(key)) continue;
+    items.add(key);
+    const title = p.category || p.brand || p.name?.split(/\s+/)[0];
+    if (title) brands.set(title,(brands.get(title)||0)+1);
+  }
+  const rows = [...aisles].sort(([a],[b]) => aisleOrder.compare(a,b)).map(([name,{items,brands}]) => {
+    const top = [...brands].sort((a,b) => b[1]-a[1]).slice(0,3).map(([key])=>key);
+    return `<button class="aisle-row" data-aisle="${esc(name)}" onclick="browseProducts({aisle:this.dataset.aisle})">
+      <span class="aisle-mark">${uiIcon('layers')}</span>
+      <span><strong>Allée ${esc(name)}</strong><small>${esc(top.join(' · ') || 'Produits placés')}</small></span>
+      <span class="aisle-count">${items.size}</span>${uiIcon('chevron-right')}</button>`;
   });
-  div.innerHTML = `<div class="card"><div class="section-title">★ ${esc(brand || 'Marques maison')} — ${sorted.length} produit${sorted.length > 1 ? 's' : ''} cartographie${sorted.length > 1 ? 's' : ''}</div>${sorted.map(p => productCard(p, false, false)).join('')}</div>`;
-  startSearchImagePolling(sorted);
+  target.innerHTML = `<div class="browse-heading"><h3>Parcourir les allées</h3>
+    <span>${packages.size.toLocaleString('fr-CA')} produit${packages.size>1?'s':''}</span></div>
+    <div class="aisle-list">${rows.join('')}</div>` + (rows.length ? '' :
+      `<div class="empty">${!ready && typeof _appDataLoaded !== 'undefined' && !_appDataLoaded ?
+       'Chargement du plan…' : 'Aucune allée disponible.'} <button class="back-link" onclick="refreshProductsCache(true).then(refreshSearchView)">Actualiser</button></div>`);
 }
 
 async function doSearch() {
+  window.clearTimeout(searchTimer);
   const q = document.getElementById('searchInput').value.trim();
   return doSearchValue(q);
 }
 
 function scheduleSearch() {
+  _searchRequestGeneration++;
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => doSearch(), 70);
 }
@@ -807,8 +870,14 @@ async function doSearchValue(q) {
     cancelSearchImagePolling();
     cancelReferenceImagePolling();
     div.innerHTML = '';
+    renderAisleBrowser();
     return;
   }
+  browseFilter = null;
+  const browser = document.getElementById('aisleBrowser');
+  if (browser) browser.innerHTML = '';
+  document.querySelectorAll?.('.brand-filters button').forEach(btn => btn.setAttribute('aria-pressed','false'));
+  cancelSearchImagePolling();
   cancelReferenceImagePolling();
 
   const field = getSearchField();
@@ -836,29 +905,33 @@ async function doSearchValue(q) {
     return;
   }
 
+  let barcodeMissing = false;
   if (looksLikeCompleteRetailBarcode(q)) {
     // Show ALL locations for this barcode from cache
     const allByBarcode = productsByBarcodeFromCache(q);
     if (allByBarcode.length) {
       div.innerHTML = productCardMultiLocation(allByBarcode);
       startSearchImagePolling(allByBarcode);
-      return;
     }
     try {
-      const product = await apiGetProductByBarcode(q);
+      const entries = await apiGetProductByBarcode(q, true);
       if (requestGeneration !== _searchRequestGeneration) return;
-      div.innerHTML = productCard(product, false);
-      startSearchImagePolling([product]);
-      return;
+      if (entries.length) {
+        div.innerHTML = productCardMultiLocation(entries, true);
+        startSearchImagePolling(entries);
+        return;
+      }
+      barcodeMissing = true;
     } catch (e) {
       if (requestGeneration !== _searchRequestGeneration) return;
-      if (e.status && e.status !== 404) {
-        div.innerHTML = '<div class="msg error">Impossible de joindre la base pour le moment.</div>';
+      if (allByBarcode.length) {
+        div.insertAdjacentHTML('afterbegin','<div class="msg warning">Emplacements en mémoire, à confirmer.</div>');
         return;
       }
     }
   }
   const cached = searchProductsFromCache(q, 40);
+  if (barcodeMissing) cached.length = 0;
   const identifierLikeQuery = /^[\d\s.\-]+$/.test(q)
     && normalizedDigits(q).length >= 7
     && normalizedDigits(q).length <= 18;
@@ -883,8 +956,9 @@ async function doSearchValue(q) {
   }
   const shortDigits = /^\d{4,6}$/.test(q);
   const renderPlaced = products => {
-    const hint = (shortDigits && products.length > 1)
-      ? `<div class="msg info" style="margin-bottom:8px">${products.length} produits se terminent par <b>${esc(q)}</b>. Vérifiez le code-barres complet ci-dessous pour choisir le bon.</div>`
+    const count = shortDigits ? groupPackages(products).length : 0;
+    const hint = count > 1
+      ? `<div class="msg info" style="margin-bottom:8px">${count} produits correspondent à <b>${esc(q)}</b>. Vérifiez le code complet.</div>`
       : '';
     div.innerHTML = products.length
       ? (hint + groupAndRenderSearchResults(products))
@@ -917,16 +991,17 @@ async function doSearchValue(q) {
 // Fetch catalogue-only products (imported planograms, not placed yet) and append them
 // below the placed results. Server-side search, so it's light on the device.
 async function appendReferenceMatches(q, div, placed, field='') {
+  const generation = _searchRequestGeneration;
   let ref = [];
   try { ref = await apiSearchReference(q, 30, field); } catch (_) {}
   const current = document.getElementById('searchInput')?.value.trim();
-  if (current !== q || getSearchField() !== field) return;
+  if (generation !== _searchRequestGeneration || current !== q || getSearchField() !== field) return;
   if (!ref.length) {
     if (!placed.length) div.innerHTML = '<div class="empty">Aucun produit trouvé.</div>';
     return;
   }
-  const html = `<div class="card" style="margin-top:10px">
-    <div class="section-title">📦 Aussi en magasin — position à confirmer</div>
+  const html = `<div class="catalog-results">
+    <div class="section-title">Catalogue · emplacement à confirmer</div>
     <div class="section-note">Produits importés des planogrammes, pas encore placés sur le plan.</div>
     ${ref.map(p => productCard(p, false, false)).join('')}
   </div>`;
@@ -935,51 +1010,26 @@ async function appendReferenceMatches(q, div, placed, field='') {
   startReferenceImagePolling(ref);
 }
 
+function groupPackages(products) {
+  const groups = new Map();
+  for (const product of products) {
+    const key = packageKey(product);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(product);
+  }
+  return [...groups.values()];
+}
+
 function groupAndRenderSearchResults(products) {
   startSearchImagePolling(products);
-  // Group products by barcode; products without barcode are shown individually
-  const groups = [];
-  const seenBarcodes = new Set();
-  for (const p of products) {
-    const bc = String(p.barcode || '').trim();
-    if (!bc) { groups.push([p]); continue; }
-    if (seenBarcodes.has(bc)) continue;
-    seenBarcodes.add(bc);
-    // Find all entries with same barcode in the result set
-    const group = products.filter(x => String(x.barcode || '').trim() === bc);
-    groups.push(group);
-  }
+  const groups = groupPackages(products);
   return groups.map((g, index) => g.length > 1
     ? productCardMultiLocation(g, index < 3)
     : productCard(g[0], true, true, index < 3)).join('');
 }
 
 function productCardMultiLocation(entries, imagePriority=false) {
-  const primary = entries[0];
-  const locBadges = entries.map(p => {
-    return `<span style="display:inline-block;background:#fff0f0;color:#c8102e;border-radius:12px;padding:3px 9px;font-size:11px;font-weight:600;margin:2px">
-      Allée ${esc(p.aisle)} · ${esc(sideDisplayLabel(p.side))} · S${esc(p.section||'1')} T${esc(p.shelf)} P${esc(p.position)}
-    </span>`;
-  }).join('');
-  return `<div class="card">
-    ${entries.some(p => isHomeBrand(p.brand)) ? `<div class="home-badge">★ Marque maison Familiprix</div>` : ''}
-    <div class="product-layout">
-      ${primary.image_url
-        ? `<img class="product-thumb" src="${esc(primary.image_url)}" alt="Image produit" loading="${imagePriority ? 'eager' : 'lazy'}" decoding="async" fetchpriority="${imagePriority ? 'high' : 'low'}">`
-        : (primary.id ? `<span class="product-thumb product-thumb-placeholder" data-product-image-id="${Number(primary.id)}" aria-label="Photo en attente"></span>` : '')}
-      <div class="product-info">
-        <div class="name">${esc(primary.name)}</div>
-        ${primary.brand ? `<div class="product-brand">${esc(primary.brand)}</div>` : ''}
-        <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:2px">${locBadges}</div>
-      </div>
-    </div>
-    <div class="product-footer">
-      ${primary.barcode ? `<div class="meta-row"><span class="meta-label">Code-barres</span><span class="barcode-text">${esc(primary.barcode)}</span></div>` : ''}
-      ${typeof regulatoryIdentifiersMarkup === 'function' ? regulatoryIdentifiersMarkup(primary) : ''}
-      ${primary.description ? `<div class="desc-text">${esc(primary.description)}</div>` : ''}
-      ${primary.usage_notes ? `<div class="desc-text">${esc(primary.usage_notes)}</div>` : ''}
-    </div>
-  </div>`;
+  return productCard(entries[0], true, true, imagePriority, entries);
 }
 
 window.AppSearch = {

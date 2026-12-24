@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from flask import Blueprint, jsonify, request
 
@@ -27,8 +27,8 @@ def _clean_store_key(value):
 
 
 def _clean_barcode(value):
-    digits = re.sub(r"\D", "", str(value or ""))
-    if not 6 <= len(digits) <= 14:
+    digits = re.sub(r"[\s-]", "", str(value or ""))
+    if not re.fullmatch(r"[0-9]{6,14}", digits):
         return ""
     return digits
 
@@ -61,16 +61,6 @@ def _today():
 
 def _row_dict(row):
     return dict(row) if row else None
-
-
-def _json_locations(value):
-    if isinstance(value, list):
-        return value
-    try:
-        parsed = json.loads(str(value or "[]"))
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return []
-    return parsed if isinstance(parsed, list) else []
 
 
 def _urgency(expiry_date, today=None):
@@ -167,7 +157,9 @@ def _resolve_product(db, barcode):
              ORDER BY in_stock DESC, is_plano DESC, id""",
         tuple(params),
     ).fetchall()
-    product = _product_from_rows(rows, barcode)
+    product = _product_from_rows(
+        [row for row in rows if gtin_identity_key(row["barcode"]) == gtin_key], barcode
+    )
     if product:
         return product
 
@@ -184,7 +176,7 @@ def _resolve_product(db, barcode):
              LIMIT 1""",
         tuple(reference_params + [barcode]),
     ).fetchone()
-    if reference:
+    if reference and gtin_identity_key(reference["barcode"]) == gtin_key:
         item = dict(reference)
         return {
             "found": True,
@@ -218,9 +210,7 @@ def _status_payload(row, product=None, today=None):
     urgency, days_remaining = _urgency(
         item.get("earliest_expiry_date", ""), today=today
     )
-    locations = live_identity.get("locations") or _json_locations(
-        item.get("locations_json", "[]")
-    )
+    locations = live_identity.get("locations", [])
     name = str(live_identity.get("name") or item.get("product_name") or "Produit sans nom")
     brand = str(live_identity.get("brand") or item.get("brand") or "")
     image_url = safe_http_url(
@@ -287,21 +277,23 @@ def _history(db, store_key, gtin_key, limit=20):
 def _live_products_by_key(db, gtin_keys):
     keys = sorted({str(key or "").strip() for key in gtin_keys if str(key or "").strip()})
     grouped = {}
-    for start in range(0, len(keys), 300):
-        chunk = keys[start:start + 300]
+    for start in range(0, len(keys), 150):
+        chunk = keys[start:start + 150]
+        codes = [code for key in chunk for code in exact_gtin_variants(key.split(":")[-1])]
         placeholders = ",".join("?" for _ in chunk)
+        barcode_slots = ",".join("?" for _ in codes) or "NULL"
         rows = db.execute(
             f"""SELECT id, name, brand, description, image_url, barcode,
                        product_code, aisle, side, section, shelf, position,
                        in_stock, is_plano, gtin_key
                   FROM products
-                 WHERE gtin_key IN ({placeholders})
+                 WHERE gtin_key IN ({placeholders}) OR barcode IN ({barcode_slots})
                  ORDER BY in_stock DESC, is_plano DESC, id""",
-            tuple(chunk),
+            tuple(chunk + codes),
         ).fetchall()
         for row in rows:
             item = dict(row)
-            grouped.setdefault(str(item.get("gtin_key", "") or ""), []).append(item)
+            grouped.setdefault(gtin_identity_key(item["barcode"]), []).append(item)
     return {
         key: _product_from_rows(rows, rows[0].get("barcode", ""))
         for key, rows in grouped.items()
@@ -321,27 +313,39 @@ def get_expiry_board():
         limit = 500
     query = str(request.args.get("q", "") or "").strip().lower()[:120]
     db = get_db()
-    params = [store_key]
-    where = "store_key=?"
-    if query:
-        where += (
-            " AND (LOWER(product_name) LIKE ? OR LOWER(brand) LIKE ? "
-            "OR barcode LIKE ? OR product_code LIKE ?)"
-        )
-        wildcard = f"%{query}%"
-        params.extend((wildcard, wildcard, wildcard, wildcard))
-    params.append(limit)
-    rows = db.execute(
-        f"""SELECT * FROM product_expiry_status
-             WHERE {where}
-             ORDER BY earliest_expiry_date, product_name
-             LIMIT ?""",
-        tuple(params),
-    ).fetchall()
-    live_products = _live_products_by_key(
-        db, [dict(row).get("gtin_key", "") for row in rows]
-    )
+    offset = max(0, min(10000000, request.args.get("offset", 0, type=int)))
     today = _today()
+    bounds = {
+        "expired": (None, -1), "7": (0, 7), "30": (0, 30), "60": (0, 60),
+        "soon": (8, 30), "watch": (31, 60), "later": (61, None),
+    }
+    low, high = bounds.get(request.args.get("filter"), (None, None))
+    params = [store_key]
+    where = "s.store_key=?"
+    for operator, days in ((">=", low), ("<=", high)):
+        if days is not None:
+            where += f" AND s.earliest_expiry_date {operator} ?"
+            params.append((today + timedelta(days=days)).isoformat())
+    if query:
+        # Filter before pagination. Never search historic shelf snapshots.
+        query = re.sub(r"^all[ée]e\s+", "", query)
+        wildcard = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        where += """ AND (LOWER(s.product_name) LIKE ? ESCAPE '!'
+            OR LOWER(s.brand) LIKE ? ESCAPE '!' OR s.barcode LIKE ? ESCAPE '!'
+            OR LOWER(s.product_code) LIKE ? ESCAPE '!' OR LOWER(s.checked_by) LIKE ? ESCAPE '!'
+            OR EXISTS (SELECT 1 FROM products p
+                       WHERE (p.gtin_key=s.gtin_key OR p.barcode=s.barcode)
+                         AND (LOWER(p.name) LIKE ? ESCAPE '!' OR LOWER(p.aisle) LIKE ? ESCAPE '!'
+                              OR LOWER(p.brand) LIKE ? ESCAPE '!' OR LOWER(p.product_code) LIKE ? ESCAPE '!')))"""
+        params.extend([wildcard] * 9)
+    rows = db.execute(
+        f"""SELECT s.*, COUNT(*) OVER() AS filtered_count FROM product_expiry_status s
+             WHERE {where}
+             ORDER BY earliest_expiry_date, product_name, gtin_key
+             LIMIT ? OFFSET ?""",
+        tuple(params + [limit, offset]),
+    ).fetchall()
+    live_products = _live_products_by_key(db, [row["gtin_key"] for row in rows])
     items = [
         _status_payload(
             row,
@@ -350,15 +354,19 @@ def get_expiry_board():
         )
         for row in rows
     ]
-    summary = {
-        "total": len(items),
-        "expired": sum(item["urgency"] == "expired" for item in items),
-        "critical": sum(item["urgency"] == "critical" for item in items),
-        "soon": sum(item["urgency"] == "soon" for item in items),
-        "watch": sum(item["urgency"] == "watch" for item in items),
-        "later": sum(item["urgency"] == "later" for item in items),
-    }
-    return jsonify({"items": items, "summary": summary, "today": today.isoformat()})
+    summary = dict(total=0, expired=0, critical=0, soon=0, watch=0, later=0)
+    for group in db.execute(
+        """SELECT earliest_expiry_date, COUNT(*) AS n FROM product_expiry_status
+            WHERE store_key=? GROUP BY earliest_expiry_date""", (store_key,)
+    ).fetchall():
+        kind, _ = _urgency(group["earliest_expiry_date"], today)
+        summary["total"] += group["n"]
+        if kind in summary:
+            summary[kind] += group["n"]
+    return jsonify({
+        "items": items, "summary": summary, "today": today.isoformat(),
+        "matched": rows[0]["filtered_count"] if rows else 0,
+    })
 
 
 @expiry_bp.route("/api/expiry/product/<barcode>", methods=["GET"])
@@ -381,7 +389,7 @@ def get_expiry_product(barcode):
             "brand": str(saved.get("brand", "") or ""),
             "image_url": safe_http_url(saved.get("image_url", "")),
             "product_code": str(saved.get("product_code", "") or ""),
-            "locations": _json_locations(saved.get("locations_json", "[]")),
+            "locations": [],
         })
     return jsonify({
         "success": True,
@@ -414,14 +422,14 @@ def set_expiry_date():
     try:
         expected_revision = int(data.get("expected_revision", 0) or 0)
     except (TypeError, ValueError):
-        expected_revision = 0
+        return jsonify({"success": False, "error": "Révision invalide."}), 400
 
     db = get_db()
     product = _resolve_product(db, barcode)
     current = _current_status(db, store_key, gtin_key)
     current_values = _row_dict(current) or {}
     current_revision = int(current_values.get("revision", 0) or 0)
-    if expected_revision and expected_revision != current_revision:
+    if expected_revision != current_revision:
         return jsonify({
             "success": False,
             "code": "expiry_conflict",
@@ -461,17 +469,22 @@ def set_expiry_date():
                     "error": "Cette date vient d'être modifiée. Rechargez le produit.",
                 }), 409
         else:
+            # A cleared and re-created date must not reuse the old revision.
+            next_revision = db.execute(
+                """SELECT COUNT(*) + 1 AS n FROM product_expiry_events
+                    WHERE store_key=? AND gtin_key=?""", (store_key, gtin_key)
+            ).fetchone()["n"]
             db.execute(
                 """INSERT INTO product_expiry_status
                    (store_key, gtin_key, barcode, product_name, brand, image_url,
                     product_code, earliest_expiry_date, checked_at, checked_by,
                     recorded_by, note, locations_json, revision)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     store_key, gtin_key, product.get("barcode") or barcode,
                     product.get("name", ""), product.get("brand", ""),
                     product.get("image_url", ""), product.get("product_code", ""),
-                    expiry_iso, now, initials, username, note, locations_json,
+                    expiry_iso, now, initials, username, note, locations_json, next_revision,
                 ),
             )
         db.execute(
@@ -526,14 +539,14 @@ def clear_expiry_date(barcode):
     try:
         expected_revision = int(data.get("expected_revision", 0) or 0)
     except (TypeError, ValueError):
-        expected_revision = 0
+        return jsonify({"success": False, "error": "Révision invalide."}), 400
     db = get_db()
     current = _current_status(db, store_key, gtin_key)
     if not current:
         return jsonify({"success": False, "error": "Aucune date active pour ce produit."}), 404
     values = dict(current)
     current_revision = int(values.get("revision", 1) or 1)
-    if expected_revision and expected_revision != current_revision:
+    if expected_revision != current_revision:
         return jsonify({
             "success": False,
             "code": "expiry_conflict",

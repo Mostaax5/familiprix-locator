@@ -6877,6 +6877,16 @@ def get_by_barcode(barcode):
     if len(str(barcode or "")) > 64:
         return jsonify({"error": "Code-barres invalide"}), 400
     db = get_db()
+    if request.args.get("locations") == "all":
+        codes = exact_gtin_variants(barcode)
+        if not codes:
+            return jsonify([])
+        slots = ",".join("?" for _ in codes)
+        rows = db.execute(
+            f"SELECT * FROM products WHERE barcode IN ({slots}) ORDER BY id",
+            tuple(codes),
+        ).fetchall()
+        return jsonify(rows_to_verified_products(db, rows))
     for candidate in build_barcode_candidates(barcode):
         product = db.execute(
             "SELECT * FROM products WHERE barcode = ? ORDER BY id LIMIT 1", (candidate,)
@@ -6934,11 +6944,11 @@ def add_product():
     try:
         cursor = db.execute(
             """
-            INSERT INTO products (name, brand, description, image_url, source_url, search_terms, usage_notes, alternative_suggestions, barcode, product_code, aisle, side, section, shelf, position, is_plano, flipped_label, underneath_label, created_by, created_at, modified_by, modified_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO products (name, brand, description, image_url, source_url, search_terms, usage_notes, alternative_suggestions, barcode, gtin_key, product_code, aisle, side, section, shelf, position, is_plano, flipped_label, underneath_label, created_by, created_at, modified_by, modified_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (name, brand, description, image_url, source_url, search_terms, usage_notes,
-             alternative_suggestions, barcode, product_code, aisle, side, section, shelf, position,
+             alternative_suggestions, barcode, gtin_identity_key(barcode), product_code, aisle, side, section, shelf, position,
              is_plano, flipped, underneath,
              username, utc_now_iso(), username, utc_now_iso())
         )
@@ -7017,13 +7027,22 @@ def update_product(product_id):
     # Never blank an image: keep the new one, else the existing one, else any
     # image already known for this barcode.
     new_barcode = str(data.get("barcode", existing["barcode"]) or "").strip()
+    move_from = data.get("move_from")
+    if move_from is not None:
+        fields = ("aisle", "side", "section", "shelf", "position", "barcode")
+        if (not isinstance(move_from, dict) or new_barcode != existing["barcode"]
+                or any(str(move_from.get(k)) != str(existing[k]) for k in fields)):
+            return jsonify({"error": "Emplacement modifié. Actualisez et scannez de nouveau."}), 409
+        # A placement-only move must not replace newer catalogue data from a stale phone.
+        data = {**dict(existing), **{k: data[k] for k in fields[:5] if k in data}}
     resolved_image = (safe_http_url(data.get("image_url", ""))
                       or safe_http_url(existing["image_url"])
                       or find_existing_image_for_barcode(db, new_barcode, exclude_id=product_id))
 
     try:
         result = db.execute(
-            "UPDATE products SET name=?, brand=?, description=?, image_url=?, source_url=?, search_terms=?, usage_notes=?, alternative_suggestions=?, barcode=?, product_code=?, aisle=?, side=?, section=?, shelf=?, position=?, modified_by=?, modified_at=? WHERE id=? AND COALESCE(modified_at, '')=?",
+            "UPDATE products SET name=?, brand=?, description=?, image_url=?, source_url=?, search_terms=?, usage_notes=?, alternative_suggestions=?, barcode=?, gtin_key=?, product_code=?, aisle=?, side=?, section=?, shelf=?, position=?, modified_by=?, modified_at=? WHERE id=? AND COALESCE(modified_at, '')=?"
+            + (" AND aisle=? AND side=? AND section=? AND shelf=? AND position=? AND barcode=?" if move_from is not None else ""),
             (
                 data["name"],
                 data.get("brand", existing["brand"]),
@@ -7033,12 +7052,12 @@ def update_product(product_id):
                 data.get("search_terms", existing["search_terms"]),
                 data.get("usage_notes", existing["usage_notes"]),
                 data.get("alternative_suggestions", existing["alternative_suggestions"]),
-                data.get("barcode", existing["barcode"]),
+                new_barcode, gtin_identity_key(new_barcode),
                 data.get("product_code", existing["product_code"]),
                 data["aisle"], data["side"], data.get("section", "1"),
                 data["shelf"], data["position"],
                 username, utc_now_iso(), product_id, expected,
-            )
+            ) + (tuple(existing[k] for k in fields) if move_from is not None else ())
         )
     except DatabaseIntegrityError as exc:
         return jsonify({"error": integrity_conflict_message(exc)}), 409

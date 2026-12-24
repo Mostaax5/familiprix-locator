@@ -6711,6 +6711,9 @@ def lookup_barcode(barcode):
     if not barcode.strip():
         return jsonify({"found": False, "error": "Code-barres manquant"}), 400
     ref = reference_lookup(barcode)
+    key = gtin_identity_key(barcode)
+    if ref and (not key or key != gtin_identity_key(ref.get("barcode"))):
+        ref = None
     if ref and len(str(ref.get("name", "")).strip()) >= 2:
         # Scanning a known UPC must never wait for multiple web scrapers.
         # Missing images are enriched independently with the same evidence gate.
@@ -6719,6 +6722,8 @@ def lookup_barcode(barcode):
             schedule_image_fill([barcode])
         return jsonify({"found": True, "product": ref, "cache_hit": True})
     online = lookup_product_online(barcode)
+    if online and online.get("barcode") and key != gtin_identity_key(online["barcode"]):
+        online = None
     if not online:
         return jsonify({"found": False, "error": "Aucun produit trouve"})
     assessment = assess_metadata_candidate(

@@ -1,10 +1,37 @@
 let currentExpiryData = null;
 let expiryBoardItems = [];
-let expiryBoardLoadedAt = 0;
+let expiryBoardGeneration = 0;
+let expiryBoardTimer;
+let pendingExpiryBarcode = '';
+let expiryWriting = false;
 let expiryLookupGeneration = 0;
-let expiryBoardLoading = false;
 let expiryViewMode = 'scan';
-let expiryBoardStore = '';
+function openExpiryForProduct(barcode) {
+  pendingExpiryBarcode = barcode;
+  switchTab('expiry');
+}
+
+function cancelPendingExpiry() { pendingExpiryBarcode = ''; }
+
+function invalidateExpiryLookup() {
+  currentExpiryData = null;
+  expiryLookupGeneration++;
+  document.getElementById('expiryLookupResult').innerHTML = '';
+}
+
+function resetExpirySession() {
+  invalidateExpiryLookup();
+  expiryBoardGeneration++;
+  window.clearTimeout(expiryBoardTimer);
+  expiryBoardItems = [];
+  for (const id of ['expiryBoardList','expirySummary','expiryBoardUpdated','expiryTotal','expiryBoardInfo']) {
+    document.getElementById(id).textContent = '';
+  }
+  for (const id of ['expiryInitials','expiryScanInput','expiryBoardSearch']) document.getElementById(id).value = '';
+  document.getElementById('expiryBoardFilter').value = 'all';
+  document.getElementById('expiryMore').hidden = true;
+  localStorage.removeItem(STORAGE_KEYS.expiryInitials);
+}
 
 function expiryStoreKey() {
   const store = typeof getCurrentStore === 'function' ? getCurrentStore() : null;
@@ -52,6 +79,8 @@ async function setExpiryMode(mode) {
   const boardButton = document.getElementById('expiryModeBoard');
   if (scanView) scanView.hidden = expiryViewMode !== 'scan';
   if (boardView) boardView.hidden = expiryViewMode !== 'board';
+  scanButton?.setAttribute?.('aria-pressed', String(expiryViewMode === 'scan'));
+  boardButton?.setAttribute?.('aria-pressed', String(expiryViewMode === 'board'));
   scanButton?.classList.toggle('active', expiryViewMode === 'scan');
   boardButton?.classList.toggle('active', expiryViewMode === 'board');
   if (expiryViewMode === 'board') {
@@ -66,6 +95,11 @@ async function setExpiryMode(mode) {
 
 function onExpiryTabActivated() {
   loadExpiryInitials();
+  if (pendingExpiryBarcode) {
+    const code = pendingExpiryBarcode;
+    cancelPendingExpiry();
+    return editExpiryFromBoard(code);
+  }
   if (expiryViewMode === 'board') void loadExpiryBoard();
   else window.setTimeout(() => document.getElementById('expiryScanInput')?.focus(), 50);
 }
@@ -73,12 +107,8 @@ function onExpiryTabActivated() {
 function localExpiryProduct(barcode) {
   const digits = expiryDigits(barcode);
   if (!digits || !Array.isArray(allProductsCache)) return null;
-  const matches = allProductsCache.filter(product => {
-    const candidate = expiryDigits(product?.barcode);
-    return candidate === digits
-      || (candidate.length === 13 && candidate.startsWith('0') && candidate.slice(1) === digits)
-      || (digits.length === 13 && digits.startsWith('0') && digits.slice(1) === candidate);
-  });
+  const variants = typeof barcodeExactVariants === 'function' ? barcodeExactVariants(digits) : new Set([digits]);
+  const matches = allProductsCache.filter(product => variants.has(product.barcode));
   if (!matches.length) return null;
   const primary = matches.find(product => product.in_stock !== 0) || matches[0];
   return {
@@ -113,7 +143,9 @@ async function lookupExpiryFromInput(focusDate=true, barcodeOverride='') {
   if (!requireEditorSession('utiliser le suivi des dates')) return;
   const input = document.getElementById('expiryScanInput');
   const result = document.getElementById('expiryLookupResult');
-  const barcode = expiryDigits(barcodeOverride || input?.value);
+  invalidateExpiryLookup();
+  const raw = String(barcodeOverride || input?.value || '');
+  const barcode = /^[0-9\s-]+$/.test(raw) ? expiryDigits(raw) : '';
   if (!barcode || barcode.length < 6 || barcode.length > 14) {
     if (result) result.innerHTML = '<div class="msg error">Entrez ou scannez un UPC valide.</div>';
     return;
@@ -130,7 +162,7 @@ async function lookupExpiryFromInput(focusDate=true, barcodeOverride='') {
   try {
     const data = await apiGetExpiryProduct(barcode, expiryStoreKey());
     if (generation !== expiryLookupGeneration) return;
-    currentExpiryData = data;
+    currentExpiryData = {...data, inputBarcode:barcode, store:expiryStoreKey()};
     renderExpiryProduct(data, false);
     if (focusDate) {
       window.setTimeout(() => document.getElementById('expiryDateInput')?.focus(), 50);
@@ -238,7 +270,9 @@ function renderExpiryProduct(data, loading=false) {
 }
 
 async function saveCurrentExpiry() {
-  if (!currentExpiryData?.product) return;
+  if (expiryWriting || !currentExpiryData?.product || currentExpiryData.store !== expiryStoreKey()
+      || expiryDigits(document.getElementById('expiryScanInput').value) !== currentExpiryData.inputBarcode) return;
+  const generation = expiryLookupGeneration;
   const initials = expiryInitialsValue();
   const expiryDate = document.getElementById('expiryDateInput')?.value || '';
   const note = document.getElementById('expiryNoteInput')?.value.trim() || '';
@@ -272,7 +306,9 @@ async function saveCurrentExpiry() {
     expected_revision: currentExpiryData.current?.revision || 0,
   };
   try {
+    expiryWriting = true;
     const response = await apiSetExpiryDate(payload);
+    if (generation !== expiryLookupGeneration) return;
     if (!response.ok) {
       if (response.status === 409 && response.data?.current) {
         currentExpiryData.current = response.data.current;
@@ -282,13 +318,13 @@ async function saveCurrentExpiry() {
       if (nextStatus) nextStatus.innerHTML = `<div class="msg error">${esc(response.data?.error || 'Enregistrement impossible.')}</div>`;
       return;
     }
-    upsertExpiryBoardItem(response.data.current);
     const productName = currentExpiryData.product.name || currentExpiryData.product.barcode;
-    finishExpiryEntry(`Date enregistrée pour ${productName}.`);
+    finishExpiryEntry(`Date enregistrée pour ${productName} : ${formatExpiryDate(expiryDate)} · ${initials}.`);
   } catch (_) {
     if (status) status.innerHTML = '<div class="msg error">Impossible de joindre le serveur.</div>';
   } finally {
-    const activeButton = document.getElementById('expirySaveButton');
+    expiryWriting = false;
+    const activeButton = button;
     if (activeButton) {
       activeButton.disabled = false;
       activeButton.textContent = currentExpiryData?.current
@@ -301,7 +337,9 @@ async function saveCurrentExpiry() {
 async function clearCurrentExpiry() {
   const current = currentExpiryData?.current;
   const product = currentExpiryData?.product;
-  if (!current || !product) return;
+  if (expiryWriting || !current || !product || currentExpiryData.store !== expiryStoreKey()
+      || expiryDigits(document.getElementById('expiryScanInput').value) !== currentExpiryData.inputBarcode) return;
+  const generation = expiryLookupGeneration;
   const initials = expiryInitialsValue();
   if (!initials) {
     document.getElementById('expiryInitials')?.focus();
@@ -312,6 +350,7 @@ async function clearCurrentExpiry() {
   if (button) { button.disabled = true; button.textContent = 'Retrait…'; }
   let response;
   try {
+    expiryWriting = true;
     response = await apiClearExpiryDate(product.barcode, {
       store: expiryStoreKey(), initials,
       expected_revision: current.revision,
@@ -321,7 +360,10 @@ async function clearCurrentExpiry() {
     if (status) status.innerHTML = '<div class="msg error">Impossible de joindre le serveur.</div>';
     if (button) { button.disabled = false; button.textContent = 'Retirer'; }
     return;
+  } finally {
+    expiryWriting = false;
   }
+  if (generation !== expiryLookupGeneration) return;
   if (!response.ok) {
     const status = document.getElementById('expirySaveStatus');
     if (status) status.innerHTML = `<div class="msg error">${esc(response.data?.error || 'Retrait impossible.')}</div>`;
@@ -364,45 +406,48 @@ function clearExpiryLookup() {
   window.setTimeout(() => input?.focus({preventScroll: true}), 50);
 }
 
-function upsertExpiryBoardItem(item) {
-  if (!item?.gtin_key) return;
-  const store = expiryStoreKey();
-  if (expiryBoardStore && expiryBoardStore !== store) expiryBoardItems = [];
-  expiryBoardStore = store;
-  const index = expiryBoardItems.findIndex(existing => existing.gtin_key === item.gtin_key);
-  if (index >= 0) expiryBoardItems[index] = item;
-  else expiryBoardItems.push(item);
-  expiryBoardItems.sort((a, b) => String(a.earliest_expiry_date).localeCompare(String(b.earliest_expiry_date)));
+function scheduleExpiryBoard() {
+  expiryBoardGeneration++;
+  window.clearTimeout(expiryBoardTimer);
+  document.getElementById('expiryMore').hidden = true;
+  expiryBoardTimer = window.setTimeout(() => loadExpiryBoard(true), 180);
 }
 
-async function loadExpiryBoard(force=false) {
-  if (expiryBoardLoading) return;
+function filterExpiryBoard(kind) {
+  const filter = document.getElementById('expiryBoardFilter');
+  filter.value = filter.value === kind ? 'all' : kind;
+  loadExpiryBoard(true);
+}
+
+async function loadExpiryBoard(force=false, append=false) {
+  window.clearTimeout(expiryBoardTimer);
+  const generation = ++expiryBoardGeneration;
   const store = expiryStoreKey();
-  if (expiryBoardStore !== store) {
-    expiryBoardItems = [];
-    expiryBoardLoadedAt = 0;
-    expiryBoardStore = store;
-  }
-  if (!force && expiryBoardItems.length && Date.now() - expiryBoardLoadedAt < 15000) {
-    renderExpirySummary();
-    renderExpiryBoard();
-    return;
-  }
   const list = document.getElementById('expiryBoardList');
-  if (list && !expiryBoardItems.length) list.innerHTML = '<div class="empty">Chargement des dates…</div>';
-  expiryBoardLoading = true;
+  const more = document.getElementById('expiryMore');
+  const info = document.getElementById('expiryBoardInfo');
+  const filter = document.getElementById('expiryBoardFilter')?.value || 'all';
+  const query = document.getElementById('expiryBoardSearch')?.value.trim() || '';
+  if (more) more.hidden = true;
+  if (info) info.textContent = 'Chargement…';
+  if (!append) list.innerHTML = '';
   try {
-    const data = await apiGetExpiryBoard(store);
-    expiryBoardItems = Array.isArray(data?.items) ? data.items : [];
-    expiryBoardLoadedAt = Date.now();
+    const data = await apiGetExpiryBoard(store, query, filter, append ? expiryBoardItems.length : 0);
+    if (generation !== expiryBoardGeneration || store !== expiryStoreKey()) return;
+    expiryBoardItems = append ? expiryBoardItems.concat(data.items) : data.items;
+    if (more) more.hidden = expiryBoardItems.length >= data.matched;
+    if (info) info.textContent = data.matched ? `${expiryBoardItems.length} sur ${data.matched}` : '';
+    const total = document.getElementById('expiryTotal');
+    if (total) total.textContent = '· ' + data.summary.total;
     const updated = document.getElementById('expiryBoardUpdated');
     if (updated) updated.textContent = `Actualisé à ${new Intl.DateTimeFormat('fr-CA', {hour:'2-digit', minute:'2-digit'}).format(new Date())}`;
     renderExpirySummary(data?.summary);
-    renderExpiryBoard();
+    renderExpiryBoard(true);
   } catch (error) {
+    if (generation !== expiryBoardGeneration) return;
+    if (info) info.textContent = '';
     if (list) list.innerHTML = `<div class="msg error">${esc(error.message || 'Impossible de charger les dates.')}</div>`;
-  } finally {
-    expiryBoardLoading = false;
+
   }
 }
 
@@ -425,7 +470,11 @@ function renderExpirySummary(provided=null) {
     ['watch', summary.watch || 0, '31–60 jours'],
     ['later', summary.later || 0, '> 60 jours'],
   ];
-  target.innerHTML = cells.map(([kind, count, label]) => `<div class="expiry-summary-item" data-kind="${kind}"><strong>${count}</strong><span>${label}</span></div>`).join('');
+  const filter = document.getElementById('expiryBoardFilter')?.value;
+  target.innerHTML = cells.map(([kind, count, label]) => {
+    const key = kind === 'critical' ? '7' : kind;
+    return `<button class="expiry-summary-item" aria-pressed="${filter===key}" onclick="filterExpiryBoard('${key}')" data-kind="${kind}"><strong>${count}</strong><span>${label}</span></button>`;
+  }).join('');
 }
 
 function expiryUrgencyLabel(item) {
@@ -445,16 +494,16 @@ function expiryBoardMatchesFilter(item, filter) {
   return Number.isFinite(days) && days >= 0 && days <= limit;
 }
 
-function renderExpiryBoard() {
+function renderExpiryBoard(filtered=false) {
   const target = document.getElementById('expiryBoardList');
   if (!target) return;
   const query = String(document.getElementById('expiryBoardSearch')?.value || '').trim().toLowerCase();
   const filter = document.getElementById('expiryBoardFilter')?.value || 'all';
-  const items = expiryBoardItems.filter(item => {
+  const items = filtered ? expiryBoardItems : expiryBoardItems.filter(item => {
     if (!expiryBoardMatchesFilter(item, filter)) return false;
     if (!query) return true;
     const locations = (item.locations || []).map(location => location.label || '').join(' ');
-    return [item.product_name, item.brand, item.barcode, item.product_code, locations]
+    return [item.product_name, item.brand, item.barcode, item.product_code, item.checked_by, locations]
       .join(' ').toLowerCase().includes(query);
   });
   if (!items.length) {

@@ -644,6 +644,27 @@ class MemorySafetyTests(unittest.TestCase):
         self.assertIs(fast, text_only)
         self.assertIs(visual, with_image)
 
+    def test_employee_scan_can_use_catalogue_without_waiting_for_external_services(self):
+        code = "063848907665"
+        ref = {"name": "Store item", "barcode": "0" + code}
+        with Flask(__name__).test_request_context("/"), \
+             patch.object(products, "schedule_image_fill"), \
+             patch.object(ai, "reference_lookup", return_value=ref), \
+             patch.object(ai, "lookup_product_online") as online, \
+             patch.object(ai, "enrich_lookup_product_with_ai") as assistant:
+            response = ai.lookup_barcode(code)
+            self.assertEqual(response.get_json()["product"], ref)
+            online.assert_not_called()
+            assistant.assert_not_called()
+
+    def test_employee_scan_rejects_conflicting_package_codes(self):
+        other = {"name": "Wrong item", "barcode": "012345678905"}
+        with Flask(__name__).test_request_context("/"), \
+             patch.object(ai, "reference_lookup", return_value=other), \
+             patch.object(ai, "lookup_product_online", return_value=other):
+            result = ai.lookup_barcode("063848907665")
+            self.assertFalse(result.get_json()["found"])
+
     def test_online_image_lookup_continues_to_familiprix_phase(self):
         text_only = {"name": "Known razor", "image_url": ""}
         with_image = {

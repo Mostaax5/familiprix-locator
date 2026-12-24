@@ -17,38 +17,28 @@
 <title>FamiliPrix - Localisateur</title>
 <link rel="stylesheet" href="/static/style.css{{ asset_q }}"/>
 <link rel="stylesheet" href="/static/operations.css{{ asset_q }}"/>
+<link rel="stylesheet" href="/static/workspace.css{{ asset_q }}"/>
 </head>
 <body>
 
-<div class="header">
-  <h1>Espace équipe</h1>
-  <p>Emplacements, inventaire et organisation du magasin.</p>
-  <a href="/" style="color:inherit;font-size:13px">← Trouver un produit</a>
-</div>
-
-<div class="tabs">
-  <button class="tab active" id="tabBtn-search" onclick="switchTab('search')">Accueil</button>
-  <button class="tab" id="tabBtn-client" onclick="window.location.assign('/')">Trouver</button>
-  <button class="tab" id="tabBtn-expiry" onclick="switchTab('expiry')">Dates 🔒</button>
-  <button class="tab" id="tabBtn-scan" onclick="switchTab('scan')">Scan 🔒</button>
-  <button class="tab" id="tabBtn-add" onclick="switchTab('add')">Plan 🔒</button>
-  <button id="lockButton" onclick="lockApp()" title="Verrouiller la session" style="display:none;flex:none;width:36px;padding:0;border:none;background:none;font-size:17px;cursor:pointer;color:#6b7280;touch-action:manipulation">🔓</button>
-</div>
-
-<div class="app-shell">
+{% macro icon(name) -%}<svg aria-hidden="true" class="icon"><use href="/static/vendor/controls.svg{{ asset_q }}#{{ name }}"/></svg>{%- endmacro %}
+<header class="workspace-header">
+  <div class="masthead">
+    <img src="/static/icon.svg{{ asset_q }}" alt="" width="36" height="36"/>
+    <h1 id="storeLabel">Familiprix</h1>
+    <span id="networkStatus" role="status"><span class="status-dot"></span>En ligne</span>
+    <button class="tool-icon" type="button" id="lockButton" hidden onclick="lockApp()" title="Verrouiller la session" aria-label="Verrouiller la session">{{ icon('lock-open') }}</button>
+    <button class="tool-icon" type="button" aria-controls="deviceSettings" aria-expanded="false" id="settingsToggle" onclick="toggleDeviceSettings()" title="Réglages de l’appareil" aria-label="Réglages de l’appareil">{{ icon('settings') }}</button>
+  </div>
+  <div id="deviceSettings" class="app-shell" hidden>
   <div class="shell-banner">
     <div class="shell-top">
       <div class="shell-title" id="appModeLabel">Votre espace de travail</div>
-      <div class="small" id="networkStatus"><span class="status-dot"></span>En ligne</div>
-    </div>
-    <div class="shell-top" style="margin-top:6px">
-      <div class="small">🏪 <strong id="storeLabel">Aucun magasin sélectionné</strong></div>
-      <span class="small">Magasin de cet établissement</span>
     </div>
     <div class="shell-copy" id="installHint">Sur mobile, ajoutez le site à l’écran d’accueil pour un accès rapide.</div>
     <div class="auth-grid" id="legacyEditorProfile">
       <div class="field">
-        <label class="label" for="editorName">Nom sur cet appareil (optionnel)</label>
+        <label class="label" for="editorName">Nom de l’employé sur cet appareil</label>
         <input id="editorName" type="text" placeholder="Ex: Amine"/>
       </div>
       <button class="btn btn-inline" onclick="saveEditorName()">Nommer</button>
@@ -60,17 +50,26 @@
     <div id="backendStatusInfo" class="inline-note" hidden></div>
   </div>
 </div>
+<div class="tabs">
+  <button class="tab active" id="tabBtn-search" onclick="switchTab('search')">Accueil</button>
+  <button class="tab" id="tabBtn-client" onclick="window.location.assign('/')">Trouver</button>
+  <button class="tab" id="tabBtn-expiry" onclick="switchTab('expiry')">Dates 🔒</button>
+  <button class="tab" id="tabBtn-scan" onclick="switchTab('scan')">Scan 🔒</button>
+  <button class="tab" id="tabBtn-add" onclick="switchTab('add')">Plan 🔒</button>
+</div>
+</header>
 
 <!-- ── EXPIRY TAB ── -->
 <div id="expiry" class="section content">
-  <div class="expiry-mode-tabs" role="tablist" aria-label="Suivi des dates">
-    <button type="button" id="expiryModeScan" class="expiry-mode-tab active" onclick="setExpiryMode('scan')">Scanner un produit</button>
-    <button type="button" id="expiryModeBoard" class="expiry-mode-tab" onclick="setExpiryMode('board')">Tableau des dates</button>
+  <h2>Dates de péremption</h2>
+  <div class="expiry-mode-tabs" role="group" aria-label="Suivi des dates">
+    <button type="button" id="expiryModeScan" aria-pressed="true" class="expiry-mode-tab active" onclick="setExpiryMode('scan')">Scanner un produit</button>
+    <button type="button" id="expiryModeBoard" aria-pressed="false" class="expiry-mode-tab" onclick="setExpiryMode('board')">Tableau des dates</button>
   </div>
 
   <div id="expiryScanView">
-    <div class="card expiry-intro-card">
-      <div class="section-title">Date la plus proche</div>
+    <div class="expiry-intro-card">
+      <span id="expiryScanPrompt">Date la plus proche</span>
       <div class="field expiry-initials-field">
         <label class="label" for="expiryInitials">Initiales de l’employé</label>
         <input id="expiryInitials" type="text" maxlength="12" autocomplete="off" autocapitalize="characters"
@@ -78,32 +77,32 @@
       </div>
     </div>
 
-    <div class="card scanner expiry-scanner">
+    <div class="scanner expiry-scanner">
       <div class="scanner-viewport">
         <video id="expiryCameraPreview" playsinline muted></video>
         <div id="expiryHtml5Reader"></div>
       </div>
       <div class="scanner-bar">
-        <span id="expiryScannerStatus" class="pill">Caméra arrêtée</span>
-        <button class="btn btn-outline btn-inline" id="expiryTorchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche">💡</button>
+        <span id="expiryScannerStatus" class="pill" role="status">Caméra arrêtée</span>
+        <button class="btn btn-outline btn-inline" id="expiryTorchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche" aria-label="Lampe de poche">{{ icon('flashlight') }}</button>
         <input type="range" id="expiryZoomSlider" min="1" max="5" step="0.5" value="1" style="display:none;width:72px;accent-color:#c8102e" title="Zoom" oninput="applyZoom(this.value)">
         <span id="expiryZoomValue" style="display:none;font-size:12px;font-weight:700;min-width:32px;text-align:center;color:#c8102e;cursor:pointer" title="Réinitialiser le zoom" onclick="applyZoom(1);document.getElementById('expiryZoomSlider').value=1">1×</span>
         <label class="btn btn-outline btn-inline expiry-photo-button" title="Photographier le code-barres" aria-label="Photographier le code-barres">
-          📷
-          <input type="file" accept="image/*" capture="environment" style="display:none" onchange="scanFromPhoto(this, 'expiry')">
+          {{ icon('image-up') }}
+          <input type="file" class="sr-only" aria-label="Photographier le code-barres" accept="image/*" capture="environment" onchange="scanFromPhoto(this, 'expiry')">
         </label>
-        <button class="btn btn-inline secondary" onclick="toggleExpiryCamera()" id="expiryCameraButton">Ouvrir caméra</button>
+        <button class="btn btn-inline secondary" onclick="toggleExpiryCamera()" id="expiryCameraButton">{{ icon('camera') }} Scanner</button>
       </div>
     </div>
 
-    <div class="card expiry-barcode-card">
+    <div class="expiry-barcode-card">
       <label class="label" for="expiryScanInput">UPC / GTIN</label>
       <div class="expiry-barcode-row">
         <input type="text" id="expiryScanInput" inputmode="numeric" autocomplete="off" autocapitalize="off"
                spellcheck="false" placeholder="Code-barres"
-               onkeydown="handleExpiryInputKey(event)"/>
+               oninput="invalidateExpiryLookup()" onkeydown="handleExpiryInputKey(event)"/>
         <button type="button" class="btn btn-inline" onclick="lookupExpiryFromInput()">Vérifier</button>
-        <button type="button" class="expiry-clear-code" onclick="clearExpiryLookup()" title="Effacer" aria-label="Effacer">×</button>
+        <button type="button" class="expiry-clear-code" onclick="clearExpiryLookup()" title="Effacer" aria-label="Effacer">{{ icon('x') }}</button>
       </div>
     </div>
 
@@ -111,68 +110,70 @@
   </div>
 
   <div id="expiryBoardView" hidden>
-    <div class="card expiry-board-toolbar">
+    <div class="expiry-board-toolbar">
       <div class="expiry-board-heading">
         <div>
-          <div class="section-title">Produits suivis</div>
+          <div class="section-title">Produits suivis <span id="expiryTotal"></span></div>
           <div id="expiryBoardUpdated" class="small"></div>
         </div>
-        <button type="button" class="expiry-refresh-button" onclick="loadExpiryBoard(true)" title="Actualiser" aria-label="Actualiser">↻</button>
+        <button type="button" class="expiry-refresh-button" onclick="loadExpiryBoard(true)" title="Actualiser" aria-label="Actualiser">{{ icon('rotate-cw') }}</button>
       </div>
       <div id="expirySummary" class="expiry-summary"></div>
       <div class="expiry-board-filters">
         <div class="field">
           <label class="label" for="expiryBoardSearch">Rechercher</label>
-          <input id="expiryBoardSearch" type="search" placeholder="Produit ou UPC" oninput="renderExpiryBoard()"/>
+          <input id="expiryBoardSearch" type="search" placeholder="Produit, UPC, allée ou initiales" oninput="scheduleExpiryBoard()"/>
         </div>
         <div class="field">
           <label class="label" for="expiryBoardFilter">Échéance</label>
-          <select id="expiryBoardFilter" onchange="renderExpiryBoard()">
+          <select id="expiryBoardFilter" onchange="loadExpiryBoard(true)">
             <option value="all">Toutes les dates</option>
             <option value="expired">Déjà dépassées</option>
-            <option value="7">Dans 7 jours</option>
-            <option value="30">Dans 30 jours</option>
-            <option value="60">Dans 60 jours</option>
+            <option value="7">D’ici 7 jours</option>
+            <option value="30">D’ici 30 jours</option>
+            <option value="60">D’ici 60 jours</option>
+            <option value="soon">8 à 30 jours</option>
+            <option value="watch">31 à 60 jours</option>
             <option value="later">Plus de 60 jours</option>
           </select>
         </div>
       </div>
     </div>
-    <div id="expiryBoardList" class="expiry-board-list" aria-live="polite"></div>
+    <div id="expiryBoardInfo" role="status"></div>
+    <div id="expiryBoardList" class="expiry-board-list"></div>
+    <button class="btn btn-outline" hidden id="expiryMore" onclick="loadExpiryBoard(true, true)">Voir la suite</button>
   </div>
 </div>
 
 <!-- ── SCAN TAB ── -->
 <div id="scan" class="section content">
 
-  <!-- Emplacement de scan -->
-  <div class="card">
-    <div class="section-title">📍 Tablette en cours</div>
-    <div class="section-note">Indiquez sur quelle tablette vous êtes. Scannez ensuite les produits un à un — chaque produit s'ajoute à la position suivante sur cette tablette. Changez la tablette dès que vous changez de tablette ou d'allée.</div>
+  <h2>Placer un produit</h2>
+  <div class="shelf-editor">
     <div class="rayon-grid" style="margin-top:8px">
       <div class="field">
-        <label class="label">Allée</label>
-        <input type="text" id="rayonAisle" list="rayonAisleList" placeholder="Ex: 3, Caisse, Labo" autocomplete="off" oninput="updateRayonSideOptions();updateRayonCtx()"/>
+        <label for="rayonAisle" class="label">Allée</label>
+        <input type="text" id="rayonAisle" list="rayonAisleList" placeholder="Nº ou nom" autocomplete="off" oninput="updateRayonSideOptions();updateRayonCtx()"/>
         <datalist id="rayonAisleList"></datalist>
       </div>
       <div class="field">
-        <label class="label">Côté / Façade / Présentoir</label>
+        <label for="rayonSide" class="label">Côté ou façade</label>
         <select id="rayonSide" onchange="updateRayonCtx()">
           <option value="Gauche">Côté A</option>
           <option value="Droite">Côté B</option>
         </select>
       </div>
       <div class="field">
-        <label class="label">Section</label>
+        <label for="rayonSection" class="label">Section</label>
         <input type="number" id="rayonSection" value="1" min="1" oninput="updateRayonCtx()"/>
       </div>
       <div class="field">
-        <label class="label" title="📎 = accroche/crochet">Tablette / Accroche</label>
+        <label for="rayonShelf" class="label" title="📎 = accroche/crochet">Tablette ou crochet</label>
         <input type="number" id="rayonShelf" list="rayonShelfList" placeholder="#" min="1" oninput="updateRayonCtx()"/>
         <datalist id="rayonShelfList"></datalist>
       </div>
       <div class="field">
-        <label class="label" title="Laisser vide = prochaine position libre (auto)">Position de départ</label>
+        <label for="rayonStartPos" class="label" title="Laisser vide = prochaine position libre (auto)">Position</label>
         <input type="number" id="rayonStartPos" placeholder="auto" min="1" oninput="updateRayonCtx()"/>
       </div>
     </div>
@@ -181,35 +182,35 @@
     </div>
   </div>
 
-  <div class="card scanner">
+  <div class="scanner">
     <div class="scanner-viewport">
       <video id="cameraPreview" playsinline muted></video>
       <div id="html5Reader"></div>
     </div>
     <div class="scanner-bar">
-      <span id="scannerStatus" class="pill">Camera arretee</span>
+      <span id="scannerStatus" class="pill" role="status">Caméra arrêtée</span>
       <button class="btn btn-outline btn-inline" id="pauseScanButton" onclick="toggleScanPause()" style="display:none">⏸ Pause</button>
-      <button class="btn btn-outline btn-inline" id="torchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche">💡</button>
+      <button class="btn btn-outline btn-inline" id="torchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche" aria-label="Lampe de poche">{{ icon('flashlight') }}</button>
       <input type="range" id="zoomSlider" min="1" max="5" step="0.5" value="1" style="display:none;width:72px;accent-color:#c8102e" title="Zoom" oninput="applyZoom(this.value)">
       <span id="zoomValue" style="display:none;font-size:12px;font-weight:700;min-width:32px;text-align:center;color:#c8102e;cursor:pointer" title="Cliquer pour reinitialiser" onclick="applyZoom(1);document.getElementById('zoomSlider').value=1">1×</span>
-      <label class="btn btn-outline btn-inline" style="cursor:pointer" title="Photo du code-barres">
-        📷
-        <input type="file" accept="image/*" capture="environment" style="display:none" onchange="scanFromPhoto(this)">
+      <label class="btn btn-outline btn-inline" style="cursor:pointer" title="Photo du code-barres" aria-label="Photo du code-barres">
+        {{ icon('image-up') }}
+        <input type="file" class="sr-only" aria-label="Photographier le code-barres" accept="image/*" capture="environment" onchange="scanFromPhoto(this)">
       </label>
-      <button class="btn btn-inline secondary" onclick="toggleCamera()" id="cameraButton">Ouvrir camera</button>
+      <button class="btn btn-inline secondary" onclick="toggleCamera()" id="cameraButton">{{ icon('camera') }} Scanner</button>
     </div>
   </div>
 
   <!-- Always-visible barcode field — large, readable, camera-filled or manual -->
   <div class="card" style="padding:14px 16px">
-    <div class="label" style="margin-bottom:8px;font-size:12px;color:#64748b">Code-barres — caméra automatique ou saisie manuelle</div>
+    <label for="scanInput" class="label">Code-barres</label>
     <input type="text" id="scanInput" inputmode="numeric" autocomplete="off" autocapitalize="off"
-           spellcheck="false" placeholder="0 0 0 0 0 0 0 0 0 0 0 0 0"
+           spellcheck="false" placeholder="UPC ou GTIN" oninput="resetScanLookup()"
            onkeydown="handleScanInputKey(event)"
-           style="width:100%;box-sizing:border-box;padding:14px 12px;border:2px solid #e2e8f0;border-radius:10px;font-size:22px;font-family:monospace;font-weight:700;letter-spacing:3px;text-align:center;color:#1e293b;background:#f8fafc"/>
+           style="width:100%;box-sizing:border-box;padding:14px 12px;border:2px solid #e2e8f0;border-radius:10px;font-size:22px;font-family:monospace;font-weight:700;letter-spacing:0;text-align:center;color:#1e293b;background:#f8fafc"/>
     <div style="display:flex;gap:8px;margin-top:10px">
-      <button class="btn btn-outline" onclick="clearScanInput()" style="flex:1;padding:11px;font-size:14px">✕ Effacer</button>
-      <button class="btn" onclick="lookupScanFromInput(true)" style="flex:2;padding:11px;font-size:15px;font-weight:700">→ Vérifier le code</button>
+      <button class="btn btn-outline" onclick="clearScanInput()" style="flex:1;padding:11px;font-size:14px">Effacer</button>
+      <button class="btn" onclick="lookupScanFromInput(true)" style="flex:2;padding:11px;font-size:15px;font-weight:700">Vérifier le code</button>
     </div>
   </div>
 
@@ -225,7 +226,7 @@
   </div>
 
   <details class="card">
-    <summary class="details-summary">📱 Compatibilite appareil</summary>
+    <summary class="details-summary">Compatibilité de l’appareil</summary>
     <div class="details-body">
       <div class="device-grid">
         <div><span class="small">Camera</span><div id="cameraSupport" class="pill">Vérification...</div></div>
@@ -239,40 +240,13 @@
 
 <!-- ── SEARCH TAB ── -->
 <div id="search" class="section active content">
-  <div class="team-intro"><span>VOTRE MAGASIN, AU QUOTIDIEN</span><h2>Que souhaitez-vous faire ?</h2><p>Retrouvez vos outils de travail au même endroit.</p></div>
-  <div class="team-actions">
-    <a href="/" class="team-action"><strong>Trouver un produit <span>→</span></strong><p>Rechercher, comparer et voir tous les emplacements.</p></a>
-    <button type="button" class="team-action" onclick="switchTab('scan')"><strong>Placer des produits <span>→</span></strong><p>Scanner les codes-barres et organiser une tablette.</p></button>
-    <button type="button" class="team-action" onclick="switchTab('expiry')"><strong>Suivre les dates <span>→</span></strong><p>Consulter les produits suivis et les prochaines échéances.</p></button>
-    <button type="button" class="team-action" onclick="switchTab('add')"><strong>Organiser le magasin <span>→</span></strong><p>Gérer le plan, les emplacements et les planogrammes.</p></button>
+  <div class="workspace-actions">
+    <h2><label for="searchInput">Trouver un produit</label></h2>
+    <button class="back-link" onclick="switchTab('client')">{{ icon('messages-square') }} Question client</button>
   </div>
-  <details class="team-advanced"><summary>Recherche avancée par identifiant (DIN, NPN, fournisseur…)</summary>
-  <div class="card">
-    <div class="section-title">Recherche rapide</div>
-    <div class="section-note">Scannez un code-barres avec la camera pour trouver directement le produit. Vous pouvez aussi chercher par nom, marque, mots-clés clients ou les 4 derniers chiffres du code.</div>
-    <div class="card scanner" style="margin-top:10px;margin-bottom:0">
-      <div class="scanner-viewport">
-        <video id="searchCameraPreview" playsinline muted></video>
-        <div id="searchHtml5Reader"></div>
-      </div>
-      <div class="scanner-bar">
-        <span id="searchScannerStatus" class="pill">Camera arretee</span>
-        <button class="btn btn-outline btn-inline" id="searchTorchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche">💡</button>
-        <input type="range" id="searchZoomSlider" min="1" max="5" step="0.5" value="1" style="display:none;width:72px;accent-color:#c8102e" title="Zoom" oninput="applyZoom(this.value)">
-        <span id="searchZoomValue" style="display:none;font-size:12px;font-weight:700;min-width:32px;text-align:center;color:#c8102e;cursor:pointer" title="Cliquer pour reinitialiser" onclick="applyZoom(1);document.getElementById('searchZoomSlider').value=1">1×</span>
-        <label class="btn btn-outline btn-inline" style="cursor:pointer" title="Photo du code-barres">
-          📷
-          <input type="file" accept="image/*" capture="environment" style="display:none" onchange="scanFromPhoto(this, 'search')">
-        </label>
-        <button class="btn btn-inline secondary" onclick="startSearchScan()" id="searchCameraButton">Ouvrir camera</button>
-      </div>
-    </div>
-  </div>
-  <div class="scan-tools">
-    <div class="field">
-      <label class="label" for="searchInput">Recherche</label>
-      <div style="display:flex;gap:6px;align-items:stretch">
-        <select id="searchField" onchange="onSearchFieldChange()" title="Choisir le champ de recherche" style="flex:0 1 190px;min-width:125px;max-width:190px;font-size:13px">
+  <div class="search-tools">
+    <div class="search-line">
+      <select id="searchField" onchange="onSearchFieldChange()" title="Choisir le champ de recherche" aria-label="Champ de recherche">
           <option value="">Tout rechercher</option>
           <option value="name">Nom / marque</option>
           <option value="upc">UPC / GTIN</option>
@@ -300,28 +274,47 @@
             <option value="clinical_id">ID clinique</option>
           </optgroup>
         </select>
-        <input type="text" id="searchInput" placeholder="Nom, code-barres ou 4 derniers chiffres..." oninput="scheduleSearch()" style="flex:1 1 auto;min-width:0"/>
+      <div class="query-box">
+        {{ icon('search') }}
+        <input type="text" autocomplete="off" enterkeyhint="search" id="searchInput" placeholder="Nom, UPC ou 4 chiffres" oninput="scheduleSearch()" onkeydown="if(event.key==='Enter')doSearch()"/>
+        <button class="tool-icon" onclick="clearSearchInput()" title="Effacer" aria-label="Effacer">{{ icon('x') }}</button>
       </div>
     </div>
-    <button class="btn btn-outline btn-inline" onclick="clearSearchInput()">Effacer</button>
+    <div class="scanner search-camera">
+      <div class="scanner-viewport">
+        <video id="searchCameraPreview" playsinline muted></video>
+        <div id="searchHtml5Reader"></div>
+      </div>
+      <div class="scanner-bar">
+        <span id="searchScannerStatus" class="pill" role="status">Caméra arrêtée</span>
+        <button class="btn btn-outline btn-inline" id="searchTorchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche" aria-label="Lampe de poche">{{ icon('flashlight') }}</button>
+        <input type="range" id="searchZoomSlider" min="1" max="5" step="0.5" value="1" style="display:none;width:72px;accent-color:#c8102e" title="Zoom" oninput="applyZoom(this.value)">
+        <span id="searchZoomValue" style="display:none;font-size:12px;font-weight:700;min-width:32px;text-align:center;color:#c8102e;cursor:pointer" title="Cliquer pour reinitialiser" onclick="applyZoom(1);document.getElementById('searchZoomSlider').value=1">1×</span>
+        <label class="btn btn-outline btn-inline" style="cursor:pointer" title="Photo du code-barres" aria-label="Photo du code-barres">
+          {{ icon('image-up') }}
+          <input type="file" class="sr-only" aria-label="Photographier le code-barres" accept="image/*" capture="environment" onchange="scanFromPhoto(this, 'search')">
+        </label>
+        <button class="btn btn-inline secondary" onclick="startSearchScan()" id="searchCameraButton">{{ icon('camera') }} Scanner</button>
+      </div>
+    </div>
+
   </div>
-  <div class="tool-row" style="margin-top:4px">
-    <button class="btn btn-outline btn-inline" style="font-size:12px" onclick="filterByHomeBrand('Essentiel')">★ Essentiel</button>
-    <button class="btn btn-outline btn-inline" style="font-size:12px" onclick="filterByHomeBrand('Biomedic')">★ Biomedic</button>
-    <button class="btn btn-outline btn-inline" style="font-size:12px" onclick="filterByHomeBrand('')">Toutes marques maison</button>
+  <div class="brand-filters" role="group" aria-label="Marques maison">
+    <button type="button" aria-pressed="false" onclick="filterByHomeBrand('Essentiel')">Essentiel</button>
+    <button type="button" aria-pressed="false" onclick="filterByHomeBrand('Biomedic')">Biomedic</button>
+    <button type="button" aria-pressed="false" onclick="filterByHomeBrand('')">Marques maison</button>
   </div>
-  <div id="searchResults"></div>
-  </details>
+  <div id="searchResults" aria-live="polite"></div>
+  <div id="aisleBrowser" aria-label="Parcourir le magasin"></div>
 </div>
 
 <!-- ── CLIENT TAB ── -->
 <div id="client" class="section content">
-  <div class="card">
-    <div class="section-title">Questions client</div>
-    <div class="section-note">Les produits proposés viennent uniquement du plan actuel du magasin.</div>
+  <div class="question-form">
+    <h2>Question du client</h2>
     <div class="field">
-      <label class="label" for="clientQuestion">Demande du client</label>
-      <textarea id="clientQuestion" placeholder="Ex: Quels Advil avons-nous et quelles sont les différences?" oninput="onClientQuestionInput()"></textarea>
+      <label class="sr-only" for="clientQuestion">Demande du client</label>
+      <textarea id="clientQuestion" placeholder="Ex. Quelles croustilles contiennent le moins de sucre ?" oninput="onClientQuestionInput()"></textarea>
     </div>
     <div class="client-mode-field">
       <span class="label" id="clientModeLabel">Mode de réponse</span>
@@ -332,7 +325,7 @@
       </div>
     </div>
     <div class="tool-row">
-      <button class="btn btn-inline" id="clientFindButton" onclick="findClientProducts()">Trouver produits</button>
+      <button class="btn btn-inline" id="clientFindButton" onclick="findClientProducts()">Trouver des produits</button>
       <button class="btn btn-outline btn-inline client-clear-history" id="clientClearHistoryButton" onclick="clearClientHistory()" hidden>Effacer l’historique</button>
     </div>
     <div id="clientWorking" class="client-working" hidden aria-live="polite">
@@ -347,9 +340,19 @@
 
 <!-- ── PLAN TAB ── -->
 <div id="add" class="section content">
+  <h2>Plan du magasin</h2>
+  <div class="plan-modes" role="group" aria-label="Outils du plan">
+    <button aria-pressed="true" data-panel="aisles" onclick="showPlanPanel('aisles')">{{ icon('map') }} Allées</button>
+    <button aria-pressed="false" data-panel="import" onclick="showPlanPanel('import')">{{ icon('file-up') }} Planogrammes</button>
+    <button aria-pressed="false" data-panel="route" onclick="showPlanPanel('route')">{{ icon('scan-barcode') }} Parcours</button>
+    <button aria-pressed="false" data-panel="catalog" onclick="showPlanPanel('catalog')">{{ icon('package') }} Catalogue</button>
+    <button data-owner-only aria-pressed="false" data-panel="backup" onclick="showPlanPanel('backup')">{{ icon('layers') }} Sauvegardes</button>
+  </div>
+  <div id="addMsg" role="status"></div>
+  <div id="plan-route" class="plan-view" hidden>
   <div class="card">
     <div class="section-title">Point de départ du scan</div>
-    <div class="section-note">Choisissez ici le vrai point de départ du scan. La vue sert seulement à savoir de quel bout de l'allée vous la regardez, pour inverser le Côté A et le Côté B correctement. Le menu « Slot exact » permet de choisir directement n'importe quelle position valide.</div>
+    <div class="section-note">Choisissez ici le vrai point de départ du scan. La vue sert seulement à savoir de quel bout de l'allée vous la regardez, pour inverser le Côté A et le Côté B correctement. Le menu « Emplacement exact » permet de choisir directement n'importe quelle position valide.</div>
     <div class="row2">
       <div class="field">
         <label class="label" for="planScanAisle">Allée</label>
@@ -388,7 +391,7 @@
       </div>
     </div>
     <div class="field">
-      <label class="label" for="planScanSlot">Slot exact</label>
+      <label class="label" for="planScanSlot">Emplacement exact</label>
       <select id="planScanSlot" onchange="applySelectedPlanSlot()"></select>
     </div>
     <div id="planScanStartMsg"></div>
@@ -400,6 +403,8 @@
     <div id="scanPathPreview"></div>
   </div>
 
+  </div>
+  <div id="plan-import" class="plan-view" hidden>
   <div data-owner-only class="card">
     <div class="section-title">Importer un planogramme PDF</div>
     <div class="section-note">Importez le PDF de planogramme Familiprix. Choisissez l’allée, le côté et la section de départ — les produits sont insérés tablette par tablette, position par position, dans l’ordre du planogramme.</div>
@@ -490,6 +495,8 @@
     </div>
   </details>
 
+  </div>
+  <div id="plan-catalog" class="plan-view" hidden>
   <div data-owner-only class="card">
     <div class="section-title">Catalogue — tous les planogrammes</div>
     <div class="section-note">Importez le fichier <b>plano_catalog.json</b> (généré à partir de tous vos PDF). Cela enregistre <b>tous les produits</b> dans la base, même ceux pas encore placés. Seules les descriptions et images vérifiées pour l’UPC exact sont reliées aux produits placés; l’import d’un PDF ajoute leur emplacement. <b>N’affecte pas le placement.</b></div>
@@ -562,6 +569,8 @@
     <div id="referenceMsg" class="small" style="margin-top:6px;color:#64748b"></div>
   </div>
 
+  </div>
+  <div id="plan-backup" class="plan-view" hidden>
   <div data-owner-only class="card">
     <div class="section-title">Sauvegarde de la base</div>
     <div class="section-note">Telechargez une copie complete du magasin (produits + plan) pour la partager ou la garder. Importez un fichier de sauvegarde pour restaurer ou fusionner les données.</div>
@@ -589,9 +598,10 @@
     <div id="gistMsg"></div>
   </div>
 
-  <div class="card">
-    <div class="section-title">Plan du magasin</div>
-    <div class="section-note">Le plan du magasin génère directement la liste des slots du scan. Les modifications sont sauvegardées automatiquement.</div>
+  </div>
+  <div id="plan-aisles" class="plan-view">
+  <details id="newAisle">
+    <summary>{{ icon('plus') }} Nouvelle allée</summary>
     <div class="row3">
       <div class="field">
         <label class="label" for="mapAisle">Nouvelle allée (numéro ou nom)</label>
@@ -614,11 +624,10 @@
         <input type="number" id="mapInitialPositions" min="0" value="0"/>
       </div>
     </div>
-    <div class="inline-note">Choisissez d'abord le nombre de sections du Côté A et du Côté B. Ensuite, dans chaque allée, vous réglerez chaque section, chaque tablette, puis chaque nombre de positions séparément.</div>
     <button class="btn" onclick="createAisleLayout()">Ajouter cette allée</button>
-    <div id="addMsg"></div>
-  </div>
+  </details>
   <div id="mapContent"></div>
+  </div>
 </div>
 
 <!-- Product details opened from Client result cards. -->

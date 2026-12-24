@@ -658,7 +658,11 @@ async function refreshProductsCache(force=false) {
   if (_productsRefreshPromise) return _productsRefreshPromise;
   _productsRefreshPromise = (async () => {
     try {
-      allProductsCache = await apiGetProducts();
+      const revision = lastProductsRefreshAt;
+      const products = await apiGetProducts();
+      // A scan/import completed while the older snapshot was in flight.
+      if (revision !== lastProductsRefreshAt) return allProductsCache;
+      allProductsCache = products;
       mapLayouts.forEach(layout => syncLayoutRecord(layout));
       markProductsCacheChanged();
       savePlanSnapshot();
@@ -1229,21 +1233,15 @@ function otherIdentifiersMarkup(product) {
     }).join('');
 }
 
-function productCard(p, showDelete=true, showAiButton=true, imagePriority=false) {
-  // Catalog-only products come from the imported planograms and have no shelf yet.
-  const catalogOnly = p.catalog_only || !String(p.aisle || '').trim();
-  const referenceImageBarcode = catalogOnly
-    ? String(p.barcode || '').replace(/\D/g, '')
-    : '';
-  const locationHtml = catalogOnly
-    ? `<div class="location" style="color:#64748b">📦 En magasin — position à confirmer</div>`
-    : `<div class="location">${[
-        `Allée ${esc(p.aisle)}`,
-        esc(sideStaffLabel(p.side)),
-        `Section ${esc(p.section || '1')}`,
-        `Tablette ${esc(p.shelf)}`,
-        `Pos. ${esc(p.position)}`
-      ].join('<span class="loc-sep"> · </span>')}</div>`;
+function productLocation(p) {
+  if (p.catalog_only || !p.aisle) return '<div class="location unplaced">Catalogue · emplacement à confirmer</div>';
+  const parts = [`Allée ${esc(p.aisle)}`, esc(sideStaffLabel(p.side)),
+    `Section ${esc(p.section || '1')}`, `Tablette ${esc(p.shelf)}`, `Pos. ${esc(p.position)}`];
+  return `<div class="location">${parts.map(part=>'<span>'+part+'</span>').join('')}
+    ${p.in_stock === 0 ? '<strong class="stock-alert">En rupture</strong>' : ''}</div>`;
+}
+
+function productControls(p, showDelete, multiple) {
   const outOfStock = p.in_stock === 0;
   const flipped = p.flipped_label === 1;
   const planoBadge = (p.is_plano ? `<span style="display:inline-block;background:#eef2ff;color:#4338ca;border-radius:6px;padding:1px 7px;font-size:10px;font-weight:700;margin-right:4px">📋 PLANO</span>` : `<span style="display:inline-block;background:#f1f5f9;color:#64748b;border-radius:6px;padding:1px 7px;font-size:10px;font-weight:700;margin-right:4px">HORS-PLANO</span>`)
@@ -1259,8 +1257,19 @@ function productCard(p, showDelete=true, showAiButton=true, imagePriority=false)
            <button class="btn btn-outline btn-inline" style="font-size:12px" onclick="toggleProductStock(${p.id},true)">Remettre en stock</button>`
         : `<button class="btn btn-outline btn-inline" style="font-size:12px;color:#c8102e;border-color:#f1b8c2" onclick="toggleProductStock(${p.id},false)">⚠ Marquer rupture</button>`}
     </div>${flippedRow}` : '');
-  return `<div class="card"${outOfStock ? ' style="border-left:4px solid #c8102e"' : ''}>
-    ${showDelete && p.id && !catalogOnly ? `<button class="delete-btn" onclick="deleteProduct(${p.id})" title="Supprimer">✕</button>` : ''}
+  return `<div class="placement-actions">
+    ${multiple ? productLocation(p) : ''}
+    ${planoBadge}
+    ${stockRow}
+    ${showDelete && p.id && p.aisle ? `<button class="btn btn-outline btn-inline" onclick="deleteProduct(${p.id})">Retirer du plan</button>` : ''}
+  </div>`;
+}
+
+function productCard(p, showDelete=true, showAiButton=true, imagePriority=false, entries=[p]) {
+  const catalogOnly = p.catalog_only || !String(p.aisle || '').trim();
+  const referenceImageBarcode = catalogOnly ? String(p.barcode || '').replace(/\D/g, '') : '';
+  const locationHtml = entries.map(productLocation).join('');
+  return `<div class="card product-result">
     ${isHomeBrand(p.brand) ? `<div class="home-badge">★ Marque maison Familiprix</div>` : ''}
     <div class="product-layout">
       ${p.image_url
@@ -1271,25 +1280,27 @@ function productCard(p, showDelete=true, showAiButton=true, imagePriority=false)
             ? `<span class="product-thumb product-thumb-placeholder" data-reference-image-barcode="${referenceImageBarcode}" aria-label="Photo en attente"></span>`
             : ''))}
       <div class="product-info">
-        <div style="margin-bottom:3px">${planoBadge}</div>
         <div class="name">${esc(p.name)}</div>
         ${p.brand ? `<div class="product-brand">${esc(p.brand)}</div>` : ''}
         ${locationHtml}
       </div>
     </div>
     <div class="product-footer">
-      ${stockRow}
+      ${p.barcode && /^[0-9]{6,14}$/.test(p.barcode) ? `<button class="date-action" data-barcode="${esc(p.barcode)}" onclick="openExpiryForProduct(this.dataset.barcode)">${typeof uiIcon === 'function' ? uiIcon('calendar-days') : ''} Dates</button>` : ''}
       ${p.barcode ? `<div class="meta-row"><span class="meta-label">Code-barres</span><span class="barcode-text">${esc(p.barcode)}</span></div>` : ''}
       ${p.product_code ? `<div class="meta-row"><span class="meta-label">Code pharmacie</span><span class="barcode-text">${esc(p.product_code)}</span></div>` : ''}
       ${regulatoryIdentifiersMarkup(p)}
       ${otherIdentifiersMarkup(p)}
+      ${p.description ? `<div class="desc-text">${esc(p.description)}</div>` : ''}
+      <details class="product-details"><summary>Détails${p.id ? ' et gestion' : ''}</summary>
+      ${entries.map(entry=>productControls(entry,showDelete,entries.length>1)).join('')}
       ${p.facings > 1 ? `<div class="meta-row"><span class="meta-label">Façades</span><span>${esc(p.facings)} positions</span></div>` : ''}
       ${p.last_change_by ? `<div class="meta-row"><span class="meta-label">Modifié par</span><span>${esc(p.last_change_by)}</span></div>` : ''}
-      ${p.description ? `<div class="desc-text">${esc(p.description)}</div>` : ''}
       ${p.usage_notes ? `<div class="desc-text">${esc(p.usage_notes)}</div>` : ''}
       ${p.search_terms ? `<div class="meta-row"><span class="meta-label">Mots-clés</span><span class="small">${esc(p.search_terms)}</span></div>` : ''}
       ${p.alternative_suggestions ? `<div class="meta-row"><span class="meta-label">Alternatives</span><span class="small">${esc(p.alternative_suggestions)}</span></div>` : ''}
       ${showAiButton && p.id && backendInfo.ai_enabled ? `<div class="tool-row"><button class="btn btn-outline btn-inline" onclick="enrichStoredProductWithAi(${p.id})">Générer aide client (IA)</button></div>` : ''}
+      </details>
     </div>
   </div>`;
 }
@@ -3263,6 +3274,26 @@ function renderMapEditor() {
   restorePlanMoveReceipt();
 }
 
+function showImportedSection(aisle, side, section) {
+  const ids = [`planAisle-${aisle}`];
+  if (['Gauche','Droite'].includes(side)) {
+    ids.push(`planSide-${aisle}-${side}`, `planSection-${aisle}-${side}-${section-1}`);
+  }
+  ids.forEach(id => {
+    openPlanNodes.delete('--closed--' + id);
+    openPlanNodes.add(id);
+  });
+  _skipPlanCaptureOnce = true;
+  showPlanPanel('aisles');
+  window.requestAnimationFrame(() => {
+    const nodes = [...document.querySelectorAll('#mapContent [data-node-id]')];
+    for (const id of ids.reverse()) {
+      const target = nodes.find(node => node.dataset.nodeId === id);
+      if (target) { target.scrollIntoView({block:'start'}); break; }
+    }
+  });
+}
+
 function planNodeIdsForAisle(layout) {
   const aisle = String(layout.aisle);
   const config = layout.config || defaultLayoutConfig();
@@ -3313,9 +3344,11 @@ async function loadMapEditor(forceServer=false) {
   ]);
   savePlanSnapshot();
   refreshPlanUi();
-  loadPlanogramHistory();
-  loadReferenceCount();
-  pollRegulatorySync();
+  if (document.getElementById('plan-import')?.hidden === false) loadPlanogramHistory();
+  if (document.getElementById('plan-catalog')?.hidden === false) {
+    loadReferenceCount();
+    pollRegulatorySync();
+  }
 }
 
 async function loadReferenceCount() {
@@ -5064,6 +5097,12 @@ async function importPlanogram() {
         ? ` <button type="button" class="btn btn-outline btn-inline" style="width:auto;margin:5px 0 0;font-size:12px" onclick="reimportIncludingNonStock()">Importer aussi les ${nonStockSkipped} hors stock</button>`
         : '';
       msg.innerHTML = `✅ <strong>${data.imported}</strong> importé(s)${nonStockTxt}${skippedTxt}${replacedTxt}${errTxt}.${overTxt}${directionTxt} Les photos manquantes sont récupérées automatiquement.${recoveryAction}`;
+      const inspect = document.createElement('button');
+      inspect.type = 'button';
+      inspect.className = 'btn btn-outline btn-inline';
+      inspect.textContent = 'Voir dans le plan';
+      inspect.onclick = () => showImportedSection(aisle, side, startSec);
+      msg.appendChild(inspect);
       msg.style.color = nonStockSkipped > 0 ? '#92400e' : '#16a34a';
       // The import response already carries the committed aisle and affected
       // products. Paint it now; full-list revalidation can happen off-screen.
@@ -5076,7 +5115,7 @@ async function importPlanogram() {
         refreshProductsCache(true),
       ]).then(() => {
         savePlanSnapshot();
-        if (activeTab === 'add') refreshPlanUi();
+        if (document.getElementById('add')?.classList.contains('active')) refreshPlanUi();
       });
     } else {
       if (data.code === 'stale_layout' && data.layout) {

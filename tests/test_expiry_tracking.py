@@ -180,6 +180,53 @@ class ExpiryTrackingTests(unittest.TestCase):
         self.assertEqual(board["summary"]["expired"], 1)
         self.assertEqual(board["summary"]["soon"], 1)
 
+    def test_first_entry_and_recreated_entry_reject_stale_devices(self):
+        current = self.create_expiry().get_json()["current"]
+        self.assertEqual(self.create_expiry(revision=0, initials="BB").status_code, 409)
+        self.assertEqual(self.create_expiry(revision="abc").status_code, 400)
+        path = f"/api/expiry/{self.barcode}"
+        payload = {"store": "richelieu", "initials": "AM"}
+        self.assertEqual(self.request("DELETE", path, payload).status_code, 409)
+        payload["expected_revision"] = current["revision"]
+        self.assertEqual(self.request("DELETE", path, payload).status_code, 200)
+        recreated = self.create_expiry().get_json()["current"]
+        self.assertGreater(recreated["revision"], current["revision"])
+        self.assertEqual(self.request("DELETE", path, payload).status_code, 409)
+
+    def test_board_finds_entries_beyond_1000_and_counts_entire_store(self):
+        self.db.executemany(
+            """INSERT INTO product_expiry_status
+               (store_key, gtin_key, barcode, product_name, earliest_expiry_date)
+               VALUES('richelieu', ?, ?, 'Test', '2024-01-01')""",
+            [(gtin_identity_key(str(n)), str(n)) for n in range(100000, 101025)],
+        )
+        self.create_expiry(initials="ZY")
+        url = "/api/expiry?store=richelieu&limit=50"
+        page = self.request("GET", url + "&offset=1000").get_json()
+        self.assertEqual(page["summary"]["total"], 1026)
+        self.assertEqual(page["matched"], 1026)
+        self.assertEqual(len(page["items"]), 26)
+        self.assertEqual(page["items"][-1]["barcode"], self.barcode)
+        for query in ("zy", "labo", "123456"):
+            result = self.request("GET", url + "&filter=soon&q=" + query).get_json()
+            self.assertEqual(result["matched"], 1)
+            self.assertEqual(result["summary"]["total"], 1026)
+            self.assertEqual(result["items"][0]["barcode"], self.barcode)
+
+    def test_only_current_locations_are_reported_including_legacy_rows(self):
+        self.create_expiry()
+        self.db.execute("UPDATE products SET gtin_key='', aisle='New'")
+        url = "/api/expiry?store=richelieu"
+        item = self.request("GET", url).get_json()["items"][0]
+        self.assertEqual(item["locations"][0]["aisle"], "New")
+        self.db.execute("DELETE FROM products")
+        item = self.request("GET", url).get_json()["items"][0]
+        self.assertEqual(item["locations"], [])
+        path = f"/api/expiry/product/{self.barcode}?store=richelieu"
+        result = self.request("GET", path).get_json()
+        self.assertEqual(result["product"]["locations"], [])
+        self.assertEqual(result["current"]["locations"], [])
+
     def test_clear_removes_current_status_but_keeps_audit_event(self):
         created = self.create_expiry().get_json()
         response = self.request(

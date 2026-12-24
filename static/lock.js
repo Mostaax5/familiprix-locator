@@ -53,6 +53,10 @@ function clearSensitiveBrowserData() {
   window.resetAuthenticatedAppState?.();
 }
 
+function uiIcon(name) {
+  return `<svg class="icon" aria-hidden="true"><use href="/static/vendor/controls.svg#${name}"/></svg>`;
+}
+
 function updateLockUi() {
   const unlocked = isUnlocked();
   const labels = {
@@ -64,10 +68,21 @@ function updateLockUi() {
   };
   for (const [tab, label] of Object.entries(labels)) {
     const button = document.getElementById(`tabBtn-${tab}`);
-    if (button) button.textContent = `${label}${LOCKED_TABS.has(tab) && !unlocked ? ' 🔒' : ''}`;
+    const protectedTab = LOCKED_TABS.has(tab) && !unlocked;
+    if (button?.dataset) {
+      const symbol = {search:'store', client:'search', expiry:'calendar-days', scan:'scan-barcode', add:'map'}[tab];
+      if (button.dataset.locked !== String(protectedTab)) {
+        button.dataset.locked = String(protectedTab);
+        button.innerHTML = uiIcon(symbol) + '<span>' + label + (protectedTab ? uiIcon('lock') : '') + '</span>';
+        button.setAttribute('aria-label', label + (protectedTab ? ', accès protégé' : ''));
+      }
+    } else if (button) button.textContent = `${label}${LOCKED_TABS.has(tab) && !unlocked ? ' 🔒' : ''}`;
   }
   const lockButton = document.getElementById('lockButton');
-  if (lockButton) lockButton.style.display = unlocked ? '' : 'none';
+  if (lockButton) {
+    lockButton.hidden = !unlocked;
+    lockButton.style.display = unlocked ? '' : 'none';
+  }
   if (typeof updateEmployeeAccountUi === 'function') updateEmployeeAccountUi();
 }
 
@@ -96,6 +111,7 @@ function closeLockModal() {
 }
 
 function dismissLockModal() {
+  if (!isUnlocked()) window.cancelPendingExpiry?.();
   const modal = document.getElementById('lockModal');
   if (modal) modal.style.display = 'none';
   const input = document.getElementById('lockPasswordInput');

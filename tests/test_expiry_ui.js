@@ -127,6 +127,13 @@ function createContext() {
   assert(markup.includes('2026-10-01'));
   assert(markup.includes('Allée Labo'));
 
+  context.elements.get('expiryScanInput').value = '063848907666';
+  vm.runInContext('invalidateExpiryLookup()', context);
+  assert.strictEqual(context.elements.get('expiryLookupResult').innerHTML, '');
+  assert.strictEqual(vm.runInContext('currentExpiryData', context), null);
+  context.elements.get('expiryScanInput').value = '063848907665';
+  await vm.runInContext('lookupExpiryFromInput(false)', context);
+
   context.elements.get('expiryInitials').value = 'jl';
   context.elements.get('expiryDateInput').value = '2026-11-01';
   context.elements.get('expiryNoteInput').value = 'Présentoir avant';

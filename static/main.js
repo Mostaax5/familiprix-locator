@@ -189,13 +189,38 @@ function requireEditorSession() {
 
 function getEditorHeaders() { return {}; }
 
+function toggleDeviceSettings(open = document.getElementById('deviceSettings').hidden) {
+  document.getElementById('deviceSettings').hidden = !open;
+  document.getElementById('settingsToggle').setAttribute('aria-expanded', String(open));
+}
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') toggleDeviceSettings(false);
+});
+document.addEventListener('click', event => {
+  if (!event.target.closest('#deviceSettings, #settingsToggle')) toggleDeviceSettings(false);
+});
+
+function showPlanPanel(name) {
+  document.querySelectorAll('.plan-view').forEach(el => el.hidden = el.id !== 'plan-' + name);
+  document.querySelectorAll('.plan-modes button').forEach(el =>
+    el.setAttribute('aria-pressed', String(el.dataset.panel === name)));
+  if (name === 'aisles') refreshPlanUi();
+  if (name === 'import') loadPlanogramHistory();
+  if (name === 'catalog') {
+    loadReferenceCount();
+    pollRegulatorySync();
+  }
+  if (name === 'route') renderPlanStartEditor();
+}
+
 function setActiveTabUi(tab) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => { t.classList.remove('active'); t.removeAttribute?.('aria-current'); });
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
   document.getElementById(tab)?.classList.add('active');
   const tabs = ['search','client','expiry','scan','add'];
-  const button = document.querySelectorAll('.tab')[tabs.indexOf(tab)];
-  if (button) button.classList.add('active');
+  const button = document.querySelectorAll('.tab')[tabs.indexOf(tab === 'client' ? 'search' : tab)];
+  if (button) { button.classList.add('active'); button.setAttribute?.('aria-current', 'page'); }
   const moveReceipt = document.getElementById('planMoveReceipt');
   if (moveReceipt) moveReceipt.hidden = tab !== 'add';
   localStorage.setItem(STORAGE_KEYS.activeTab, tab);
@@ -203,8 +228,7 @@ function setActiveTabUi(tab) {
 
 // ── Tab switching ─────────────────────────────────────────────────────────────
 async function switchTab(tab) {
-  if (tab === 'client') { window.location.assign('/'); return; }
-  // All store views require the server-verified, non-expired employee session.
+  // Changes require a server-verified employee session.
   // The 8h timer is fixed from unlock time — NOT refreshed on use — so the
   // session truly expires 8h after the password was entered (one per shift).
   if (LOCKED_TABS.has(tab) && !isUnlocked()) { showLockModal(tab); return; }
@@ -213,17 +237,21 @@ async function switchTab(tab) {
   // decoding video forever in the background and overheats the device.
   if (scannerStream || html5Scanner || quaggaActive) await stopCamera();
   setActiveTabUi(tab);
+  window.scrollTo?.(0, 0);
   if (tab === 'add') loadMapEditor();
   if (tab === 'search') {
-    if (document.getElementById('searchInput')?.value.trim()) doSearch();
+    const snapshot = allProductsCache;
+    refreshSearchView();
     refreshProductsCache().then(() => {
-      if (document.getElementById('search').classList.contains('active') && document.getElementById('searchInput')?.value.trim()) doSearch();
+      if (allProductsCache !== snapshot && document.getElementById('search').classList.contains('active')) refreshSearchView();
     });
   }
-  if (tab === 'scan') { if (typeof populateRayonAisleList === 'function') populateRayonAisleList(); window.setTimeout(focusScanInput, 50); }
+  if (tab === 'scan') {
+    cameraUsageMode = 'scan';
+    populateRayonAisleList();
+    if (rayonCtx.aisle && rayonCtx.shelf) window.setTimeout(focusScanInput, 50);
+  }
   if (tab === 'expiry') window.onExpiryTabActivated?.();
-  if (tab === 'client') window.setTimeout(() => document.getElementById('clientQuestion')?.focus(), 50);
-  if (tab === 'search') window.setTimeout(() => document.getElementById('searchInput')?.focus(), 50);
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
@@ -273,7 +301,7 @@ window.addEventListener('pagehide', () => {
 
 function getStartupTab() {
   const savedTab = localStorage.getItem(STORAGE_KEYS.activeTab);
-  const validTabs = ['scan','search','expiry','add'];
+  const validTabs = ['scan','search','client','expiry','add'];
   const preferred = (savedTab && validTabs.includes(savedTab)) ? savedTab : 'search';
   return (LOCKED_TABS.has(preferred) && !isUnlocked()) ? 'search' : preferred;
 }
@@ -294,34 +322,20 @@ function paintStartupTab(tab) {
 
 function runImmediateStartupEffects(tab) {
   if (tab === 'add' && mapLayouts.length) refreshPlanUi();
-  if (tab === 'search' && document.getElementById('searchInput')?.value.trim()) doSearch();
+  if (tab === 'search') refreshSearchView();
   if (tab === 'scan') {
     if (typeof populateRayonAisleList === 'function') populateRayonAisleList();
     window.setTimeout(focusScanInput, 50);
   }
   if (tab === 'expiry') window.onExpiryTabActivated?.();
-  if (tab === 'client') window.setTimeout(() => document.getElementById('clientQuestion')?.focus(), 50);
-  if (tab === 'search') window.setTimeout(() => document.getElementById('searchInput')?.focus(), 50);
 }
 
 function runStartupTabEffects(tab) {
   if (tab === 'add') {
     refreshPlanUi();
-    loadReferenceCount();
   }
-  if (tab === 'search') {
-    if (document.getElementById('searchInput')?.value.trim()) doSearch();
-    refreshProductsCache().then(() => {
-      if (document.getElementById('search').classList.contains('active') && document.getElementById('searchInput')?.value.trim()) doSearch();
-    });
-  }
-  if (tab === 'scan') {
-    if (typeof populateRayonAisleList === 'function') populateRayonAisleList();
-    window.setTimeout(focusScanInput, 50);
-  }
-  if (tab === 'expiry') window.onExpiryTabActivated?.();
-  if (tab === 'client') window.setTimeout(() => document.getElementById('clientQuestion')?.focus(), 50);
-  if (tab === 'search') window.setTimeout(() => document.getElementById('searchInput')?.focus(), 50);
+  if (tab === 'search') refreshSearchView(true);
+  if (tab === 'scan') populateRayonAisleList();
 }
 
 let _appDataLoaded = false;
@@ -369,9 +383,8 @@ async function _loadAppData(preferredTab=null) {
   updateNetworkStatus();
   updateLockUi();
   savePlanSnapshot();
-  const activeTabAfterLoad = preferredTab || localStorage.getItem(STORAGE_KEYS.activeTab) || startTab;
+  const activeTabAfterLoad = localStorage.getItem(STORAGE_KEYS.activeTab) || startTab;
   runStartupTabEffects(activeTabAfterLoad);
-  if (activeTabAfterLoad === 'scan') focusScanInput();
 }
 
 async function resumeAuthenticatedApp(preferredTab=null) {
@@ -400,6 +413,11 @@ async function resumeAuthenticatedApp(preferredTab=null) {
 }
 
 function resetAuthenticatedAppState() {
+  window.resetExpirySession?.();
+  window.resetScanLookup?.();
+  if (document.querySelector('.plan-modes [data-panel="backup"][aria-pressed="true"]')) {
+    showPlanPanel('aisles');
+  }
   dirtyLayoutAisles.clear();
   for (const id of ['mapContent', 'scanResult', 'expiryLookupResult']) {
     const element = document.getElementById(id);
@@ -407,7 +425,10 @@ function resetAuthenticatedAppState() {
   }
   if (scannerStream || html5Scanner || quaggaActive) void stopCamera();
   const activeTab = localStorage.getItem(STORAGE_KEYS.activeTab) || 'search';
-  if (LOCKED_TABS.has(activeTab)) setActiveTabUi('search');
+  if (LOCKED_TABS.has(activeTab)) {
+    setActiveTabUi('search');
+    refreshSearchView();
+  }
 }
 
 async function bootApp() {
@@ -415,7 +436,6 @@ async function bootApp() {
   updateAppShellState();
   updateNetworkStatus();
   updateLockUi();
-  paintStartupTab('search');
   await initializeAuth();
   _appLoadPromise = _loadAppData().then(() => {
     _appDataLoaded = true;

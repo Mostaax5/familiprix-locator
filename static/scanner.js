@@ -109,9 +109,9 @@ function toggleScanPause() {
 async function startSearchScan() {
   if (scannerStream || html5Scanner || quaggaActive) {
     await stopCamera();
+    return;
   }
   cameraUsageMode = 'search';
-  document.getElementById('searchResults').innerHTML = '<div class="msg info">Ouverture de la camera pour rechercher un produit...</div>';
   await startCamera();
 }
 
@@ -135,7 +135,25 @@ async function toggleExpiryCamera() {
   await startCamera();
 }
 
+let cameraOpening = false;
 async function startCamera() {
+  if (cameraOpening) return;
+  cameraOpening = true;
+  const {button} = getCameraDom();
+  const panel = button.closest?.('.scanner');
+  button.disabled = true;
+  panel?.classList.add('is-running');
+  try {
+    await openCameraStream();
+    if (document.hidden || panel?.closest('.section:not(.active),[hidden]')) await stopCamera();
+  } finally {
+    button.disabled = false;
+    cameraOpening = false;
+    if (!scannerStream && !html5Scanner && !quaggaActive) panel?.classList.remove('is-running');
+  }
+}
+
+async function openCameraStream() {
   const {status, button, video, reader} = getCameraDom();
 
   if (!('mediaDevices' in navigator) || !navigator.mediaDevices.getUserMedia) {
@@ -262,7 +280,7 @@ async function startNativeScan(video, status, button, reader) {
 
   showCameraExtras();
 
-  button.textContent = '■ Arreter camera';
+  button.textContent = 'Arrêter';
   button.style.background = '#c8102e';
   button.style.color = 'white';
   button.style.borderColor = '#c8102e';
@@ -539,7 +557,7 @@ async function startSmartScan(video, status, button) {
   await video.play().catch(() => {});
   showCameraExtras();
 
-  button.textContent = '■ Arreter camera';
+  button.textContent = 'Arrêter';
   button.style.background = '#c8102e'; button.style.color = 'white'; button.style.borderColor = '#c8102e';
   if (cameraUsageMode === 'scan') {
     const pb = document.getElementById('pauseScanButton');
@@ -678,7 +696,7 @@ async function startZXingLiveScan(video, status, button) {
   await video.play().catch(() => {});
   showCameraExtras();
 
-  button.textContent = '■ Arreter camera';
+  button.textContent = 'Arrêter';
   button.style.background = '#c8102e'; button.style.color = 'white'; button.style.borderColor = '#c8102e';
   if (cameraUsageMode === 'scan') {
     const pb = document.getElementById('pauseScanButton');
@@ -782,7 +800,7 @@ async function startZXingScan(video, status, button, reader) {
   await video.play().catch(() => {});
   showCameraExtras();
 
-  button.textContent = '■ Arreter camera';
+  button.textContent = 'Arrêter';
   button.style.background = '#c8102e';
   button.style.color = 'white';
   button.style.borderColor = '#c8102e';
@@ -972,7 +990,11 @@ async function scanFromPhoto(input, mode) {
   const statusEl = document.getElementById(
     isSearch ? 'searchScannerStatus' : isExpiry ? 'expiryScannerStatus' : 'scannerStatus'
   );
-  const setStatus = t => { if (statusEl) statusEl.textContent = t; };
+  const setStatus = t => {
+    if (!statusEl) return;
+    statusEl.textContent = t;
+    statusEl.classList.toggle('photo-status', !t.startsWith('✓'));
+  };
 
   setStatus('Lecture de la photo...');
 
@@ -1042,6 +1064,7 @@ async function scanFromPhoto(input, mode) {
   playBeep();
   vibratePhone();
   if (isSearch) {
+    document.getElementById('searchField').value = '';
     document.getElementById('searchInput').value = code;
     setStatus(`✓ ${code}`);
     doSearch();
@@ -1389,7 +1412,7 @@ async function startQuaggaScanner(reader, status, button) {
   quaggaStartedAt = Date.now();
   _dbg.q = '✓'; _renderDbg();
   updateDeviceSupport();
-  button.textContent = '■ Arreter camera';
+  button.textContent = 'Arrêter';
   button.style.background = '#c8102e';
   button.style.color = 'white';
   button.style.borderColor = '#c8102e';
@@ -1536,9 +1559,11 @@ async function stopCamera() {
     const otherButton = document.getElementById(view.button);
     if (otherVideo) { otherVideo.srcObject = null; otherVideo.style.display = 'block'; }
     if (otherReader) { otherReader.innerHTML = ''; otherReader.style.display = 'none'; }
-    if (otherStatus) otherStatus.textContent = 'Caméra arrêtée';
+    if (otherStatus) { otherStatus.textContent = 'Caméra arrêtée'; otherStatus.classList?.remove?.('photo-status'); }
     if (otherButton) {
-      otherButton.textContent = 'Ouvrir caméra';
+      otherButton.closest?.('.scanner')?.classList.remove('is-running');
+      if (typeof uiIcon === 'function') otherButton.innerHTML = uiIcon('camera') + ' Scanner';
+      else otherButton.textContent = 'Scanner';
       otherButton.style.background = '';
       otherButton.style.color = '';
       otherButton.style.borderColor = '';
@@ -1656,6 +1681,7 @@ function onDecodedCode(decodedText, instant=false) {
   getCameraDom().status.textContent = '✓ ' + rawValue;
 
   if (cameraUsageMode === 'search') {
+    if (typeof searchTimer !== 'undefined') window.clearTimeout(searchTimer);
     doSearchValue(rawValue);
     scheduleScanResume(1500);   // search has no confirm step → resume shortly
   } else if (cameraUsageMode === 'expiry') {
@@ -1738,6 +1764,10 @@ function setScannedBarcode(barcode) {
   } catch (error) {
     try { input.focus(); } catch (innerError) {}
   }
+  if (input.id === 'searchInput') {
+    const field = document.getElementById('searchField');
+    if (field) field.value = '';
+  }
   input.value = nextValue;
   input.setAttribute('value', nextValue);
   input.dispatchEvent(new Event('input', {bubbles: true}));
@@ -1749,6 +1779,7 @@ function setScannedBarcode(barcode) {
 }
 
 function clearScanInput() {
+  window.resetScanLookup?.();
   const input = document.getElementById('scanInput');
   input.value = '';
   input.blur();
@@ -1764,7 +1795,8 @@ function clearScanInput() {
 function clearSearchInput() {
   window.clearTimeout(searchTimer);
   document.getElementById('searchInput').value = '';
-  document.getElementById('searchResults').innerHTML = '';
+  if (typeof browseProducts === 'function') browseProducts(null);
+  else document.getElementById('searchResults').innerHTML = '';
   if (scannerStream || html5Scanner) getCameraDom().status.textContent = 'Recherche code...';
 }
 
@@ -1839,7 +1871,7 @@ function handleHardwareScannerKey(event) {
 }
 
 function showCameraHint(message) {
-  const targetId = cameraUsageMode === 'expiry' ? 'expiryLookupResult' : 'scanResult';
+  const targetId = cameraUsageMode === 'expiry' ? 'expiryLookupResult' : cameraUsageMode === 'search' ? 'searchResults' : 'scanResult';
   const target = document.getElementById(targetId);
   if (target) target.innerHTML = `<div class="msg error">${esc(message)}</div>`;
 }
