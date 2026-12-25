@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#bf1030">
+  <title>Fermeture de caisse | Familiprix</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/cash/cash.css?v={{ asset_version }}">
+  <script type="module" src="/static/cash/cash.mjs?v={{ asset_version }}"></script>
+</head>
+{% macro icon(name) -%}<svg aria-hidden="true" class="icon"><use href="/static/vendor/controls.svg?v={{ asset_version }}#{{ name }}"/></svg>{%- endmacro %}
+<body>
+<header>
+  <nav>
+    <a href="/operations">{{ icon('arrow-left') }} Espace équipe</a>
+    <div class="actions">
+      <button id="sheet">{{ icon('printer') }} Feuille vierge</button>
+      <button id="reset" title="Effacer le décompte" aria-label="Effacer le décompte">{{ icon('trash') }}</button>
+    </div>
+  </nav>
+</header>
+<main>
+  <div class="heading">
+    <div><h1>Fermeture de caisse</h1><p>CAD · Décompte privé sur cet appareil</p></div>
+    <div class="actions">
+      <button class="primary" id="take">{{ icon('camera') }} Photo de la feuille</button>
+      <button class="outline" id="choose" aria-label="Importer une photo" title="Importer une photo">{{ icon('image-up') }}</button>
+      <input type="file" accept="image/*" capture="environment" id="camera" hidden>
+      <input type="file" accept="image/*" id="file" hidden>
+    </div>
+  </div>
+  <div id="feedback" role="status"></div>
+  <section class="totals" aria-label="Totaux du décompte" aria-live="polite">
+    <div>Total compté<strong id="total"></strong></div>
+    <div id="difference"><span id="action">À retirer</span><strong id="surplus"></strong></div>
+    <div><span id="remaining-label">Fonds cible</span><strong id="remaining"></strong></div>
+  </section>
+  <a class="jump" href="#result" hidden>Voir la répartition {{ icon('chevron-down') }}</a>
+  <div class="settings">
+    <label>Fonds de caisse ($)<input id="float" inputmode="decimal" autocomplete="off" value="200" maxlength="10"></label>
+    <label>Solde attendu ($)<input id="expected" inputmode="decimal" autocomplete="off" placeholder="Facultatif" maxlength="10"></label>
+    <output id="balance" for="expected"></output>
+  </div>
+  <div class="work">
+    <section aria-label="Quantités comptées">
+      <div id="counts"></div>
+      <button id="rare" aria-expanded="false">Ajouter 50 ¢ et 1 ¢</button>
+    </section>
+    <section id="result" aria-label="Répartition">
+      <div class="result-title">
+        <h2>Retrait et fonds</h2>
+        <button id="print" title="Imprimer le décompte" aria-label="Imprimer le décompte" class="outline">{{ icon('printer') }}</button>
+      </div>
+      <p id="message" role="status"></p>
+      <table id="plan" hidden>
+        <thead><tr><th>Valeur</th><th>À retirer</th><th>À garder</th></tr></thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+      <div id="progress" role="status"></div>
+    </section>
+  </div>
+</main>
+<dialog id="photo" aria-labelledby="photo-title">
+  <div class="dialog-head">
+    <h2 id="photo-title">Lecture de la feuille</h2>
+    <button data-close aria-label="Annuler" title="Annuler">{{ icon('x') }}</button>
+  </div>
+  <p id="read-status" role="status"></p>
+  <div id="crop" hidden>
+    <div class="actions">
+      <label>Lignes<select id="lines">{% for i in range(1,13) %}<option{% if i==10 %} selected{% endif %}>{{ i }}</option>{% endfor %}</select></label>
+      <label>Ordre<select id="order"><option value="down">Billets en haut</option><option value="up">Pièces en haut</option></select></label>
+      <button class="outline" id="rotate" aria-label="Tourner la photo" title="Tourner la photo">{{ icon('rotate-cw') }}</button>
+    </div>
+    <div id="frame"><canvas id="preview"></canvas></div>
+  </div>
+  <div id="review" hidden>
+    <div class="read-row caption"><span>Valeur</span><span>Photo</span><span>Quantité</span><span>Montant</span></div>
+    <div id="read-rows"></div>
+    <p id="read-total"></p>
+    <label class="confirm"><input type="checkbox" id="verified">J’ai vérifié les valeurs et les quantités.</label>
+  </div>
+  <div class="dialog-footer">
+    <button data-close>Annuler</button>
+    <button id="adjust" class="outline" hidden>Recadrer</button>
+    <button id="read" class="primary" hidden>Lire la colonne</button>
+    <button id="apply" class="primary" hidden>Appliquer</button>
+  </div>
+</dialog>
+<dialog id="paper" aria-labelledby="paper-title">
+  <div class="dialog-head"><h2 id="paper-title">Feuille de comptage</h2>
+    <button data-close aria-label="Fermer" title="Fermer">{{ icon('x') }}</button>
+  </div>
+  <div id="paper-content"></div>
+  <div class="dialog-footer"><button data-close>Fermer</button><button class="primary" id="print-sheet">{{ icon('printer') }} Imprimer</button></div>
+</dialog>
+<noscript>Activez JavaScript pour le décompte.</noscript>
+</body>
+</html>

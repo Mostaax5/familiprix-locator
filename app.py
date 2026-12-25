@@ -213,6 +213,9 @@ def _asset_version():
         return render_commit[:12]
     tracked_assets = (
         "templates/catalogue.html", "static/catalogue.css", "static/catalogue/app.js",
+        "templates/cash.html", "static/cash/cash.css", "static/cash/cash.mjs",
+        "static/cash/drawer.mjs", "static/cash/photo.mjs", "static/cash/reader.mjs",
+        "static/cash/digits.bin", "static/cash/sheet.mjs",
         "templates/scan.html", "static/catalogue/scan-page.js", "static/catalogue/scan.css",
         "static/catalogue/view.js", "static/catalogue/scanner.js", "static/catalogue/retail-code.js",
         "static/catalogue/barcode-worker.js",
@@ -250,6 +253,12 @@ def operations():
 @app.get("/scan")
 def scan():
     return render_template("scan.html", asset_version=ASSET_VERSION, store_config=configured_store())
+
+
+@app.get("/caisse")
+def cash():
+    # The calculator has no API or database dependency, including on the demo.
+    return render_template("cash.html", asset_version=ASSET_VERSION)
 
 
 @app.get("/photo-section")
@@ -415,7 +424,7 @@ def add_security_headers(response):
             else "no-store, max-age=0"
         )
         response.vary.add("Cookie")
-    elif path in {"/", "/operations", "/scan", "/service-worker.js"} or path.startswith('/static/catalogue/'):
+    elif path in {"/", "/operations", "/scan", "/caisse", "/service-worker.js"} or path.startswith(('/static/catalogue/', '/static/cash/')):
         response.headers["Cache-Control"] = "no-cache, max-age=0, must-revalidate"
     if path.startswith("/api/") and response.status_code == 401:
         response.headers.setdefault("Clear-Site-Data", '"cache"')

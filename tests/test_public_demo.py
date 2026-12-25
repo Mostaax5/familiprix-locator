@@ -42,6 +42,12 @@ def read(url):
     return resp
 
 html = read('/operations').text
+assert 'href="/caisse"' in html
+cash = read('/caisse').text
+assert 'id="float"' in cash and 'capture="environment"' in cash and '<form' not in cash
+assert 'javascript' in read('/static/cash/cash.mjs').mimetype
+assert len(read('/static/cash/digits.bin').data) == 166376
+assert client.post('/caisse', base_url=base).status_code in (403,405)
 assert 'data-public-demo' in html and 'lockModal' not in html and 'type="password"' not in html
 assert 'Photo réservée' not in html and 'Photo publique' in html
 status = read('/api/auth/status')

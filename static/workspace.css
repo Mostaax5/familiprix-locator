@@ -33,6 +33,7 @@ html:has([data-public-demo]) {scroll-padding-top:calc(178px + env(safe-area-inse
 .workspace-header .tabs {position:static;border:0;box-shadow:none;gap:12px}
 .workspace-header .tab {display:flex;align-items:center;justify-content:center;gap:8px;min-height:51px;font-size:16px;margin:0;padding:8px 0;color:var(--muted)}
 .workspace-header .tab:hover {background:#fafbfc}
+.workspace-header a.tab {text-decoration:none}
 .workspace-header .tab.active {color:var(--brand);border-bottom-color:currentColor}
 .tab span .icon {width:13px;height:13px;vertical-align:baseline;margin-left:5px}
 .section.content {padding-block:28px 72px}

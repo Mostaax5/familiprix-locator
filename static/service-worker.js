@@ -26,7 +26,7 @@ self.addEventListener('fetch', event => {
 
   // ES module dependencies have stable paths. Revalidate them instead of
   // mixing a newly deployed entry point with an older cached dependency.
-  if (url.pathname.startsWith('/static/catalogue/')) {
+  if (url.pathname.startsWith('/static/catalogue/') || url.pathname.startsWith('/static/cash/')) {
     event.respondWith(fetch(event.request));
     return;
   }
