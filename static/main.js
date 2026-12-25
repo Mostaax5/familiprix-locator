@@ -457,6 +457,18 @@ async function bootApp() {
 
 bootApp();
 
+// A direct link reopened in the same tab only changes the fragment.
+window.addEventListener('hashchange', async () => {
+  const fragment = window.location.hash;
+  if (fragment !== '#initialiser' && fragment !== '#placement') return;
+  if (_appLoadPromise) await _appLoadPromise;
+  if (window.location.hash !== fragment) return;
+  window.history.replaceState(null, '', '/operations');
+  if (fragment === '#placement') return switchTab('scan');
+  await switchTab('add');
+  if (isUnlocked()) showPlanPanel('setup');
+});
+
 // Enforce session expiry even with no navigation: every 30s, if the session has
 // expired while the user sits on a locked tab, re-lock the UI and leave the tab.
 window.setInterval(() => {
