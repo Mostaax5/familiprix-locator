@@ -7,6 +7,8 @@
   <title>Scanner un produit | {{ store_config.name }}</title>
   <link rel="icon" href="/static/icon.svg">
   <link rel="stylesheet" href="/static/catalogue/scan.css?v={{ asset_version }}">
+  <link rel="modulepreload" href="/static/catalogue/scanner.js">
+  <link rel="modulepreload" href="/static/catalogue/retail-code.js">
   <link rel="preload" as="script" href="/static/vendor/zxing-library-0.21.3.min.js">
   <script type="module" src="/static/catalogue/scan-page.js?v={{ asset_version }}"></script>
 </head>

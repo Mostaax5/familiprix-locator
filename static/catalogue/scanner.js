@@ -70,28 +70,42 @@ function warmReader() {
   } catch { releaseWorker(); }
 }
 
-function decodePixels(ctx, thorough) {
+// Start loading the high-accuracy reader while the user reaches for the
+// camera button. This module is imported only on the dedicated scan page.
+warmReader();
+
+function decodePixels(ctx, thorough, enhance = 0, visible = 0) {
   if (!ready || pending) return Promise.resolve(null);
   const image = ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height);
   return new Promise(resolve => {
     pending = resolve;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(releaseWorker, thorough ? 3000 : 1200);
-    try { worker.postMessage({image, thorough}, [image.data.buffer]); }
+    const {width,height,data} = image;
+    try { worker.postMessage({width,height,pixels:data,thorough,enhance,visible}, [data.buffer]); }
     catch { releaseWorker(); }
   });
 }
 
 window.addEventListener("pagehide", releaseWorker);
 
-// Respect object-fit:cover as well as digital zoom. Both decoders see the
-// same rectangle as the preview, including portrait video on a wide screen.
+// Use the visible rectangle as the target, including portrait video on a wide screen.
 function pixels(video, zoom) {
   const width = video.videoWidth, height = video.videoHeight;
   const aspect = video.clientWidth / video.clientHeight || width / height;
   const w = Math.min(width, height * aspect) / zoom;
   const h = Math.min(height, width / aspect) / zoom;
   return {x:(width-w)/2, y:(height-h)/2, w, h};
+}
+
+// Work on a full-resolution scan line most of the time. Keep full-height
+// passes for vertical and off-centre labels, and use one wider *worker only*
+// pass for an otherwise centred barcode clipped at the edges by digital zoom.
+function scanBand(video, rect, step, zoom) {
+  if (step === 1 || step === 4) return rect;
+  const h = Math.min(rect.h, Math.max(168,Math.min(300,rect.h*.5)));
+  const w = step === 3 && zoom > 1 ? Math.min(video.videoWidth, rect.w*1.55) : rect.w;
+  return {x:(video.videoWidth-w)/2,y:(video.videoHeight-h)/2,w,h};
 }
 
 function draw(ctx, image, rect, limit) {
@@ -120,7 +134,7 @@ function cameraControls(video, track, change, stopped) {
     // A browser can silently ignore an advanced constraint. Use only the
     // reported zoom for the lens, with a crop for any remaining magnification.
     show();
-    if ((!range && !caps.torch) || !track.applyConstraints) return;
+    if ((!range && !caps.torch && !caps.focusMode?.includes("continuous")) || !track.applyConstraints) return;
     if (updating) { retry = true; return; }
     updating = true;
     do {
@@ -227,15 +241,21 @@ export async function scanPhoto(file) {
 }
 
 export function startScanner(video, onCode, onStatus, onControls) {
-  let stopped = false, stream, timer, idle, native, reader, step = 0;
+  let stopped = false, stream, timer, idle, native, reader, step = 0, frameId;
   let detecting = false, multipleUntil = 0, zoom = 1, revision = 0, tick = 0;
-  const ctx = document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+  let lastFrame = -Infinity;
+  // Keep separate buffers per crop. Resizing a canvas every frame churns
+  // camera backing stores, particularly in WebKit.
+  const buffers = new Map();
   const read = decoder();
   function stop() {
     stopped = true;
     clearTimeout(timer);
+    if (frameId != null) video.cancelVideoFrameCallback?.(frameId);
     clearTimeout(idle);
     document.removeEventListener("visibilitychange", visibility);
+    for (const ctx of buffers.values()) ctx.canvas.width = 0;
+    buffers.clear();
     if (stream) {
       stream.getTracks().forEach(t => t.stop());
       if (video.srcObject === stream) {
@@ -263,18 +283,50 @@ export function startScanner(video, onCode, onStatus, onControls) {
     stop();
     onCode(codes[0]);
   }
+  function schedule() {
+    // Use fresh camera frames, not a fixed 65–105 ms poll. A watchdog also
+    // covers browsers which stop delivering video callbacks after rotation.
+    if (video.requestVideoFrameCallback) {
+      const id = frameId = video.requestVideoFrameCallback(() => {
+        if (frameId !== id) return;
+        clearTimeout(timer);
+        frameId = null;
+        frame();
+      });
+      timer = setTimeout(() => {
+        video.cancelVideoFrameCallback?.(frameId);
+        frameId = null;
+        frame();
+      }, 140);
+    } else {
+      timer = setTimeout(frame, 42);
+    }
+  }
   function frame() {
     if (stopped) return;
     const from = revision;
-    timer = setTimeout(frame, tick < 20 ? 65 : 105);
+    schedule();
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || performance.now() < multipleUntil) return;
+    const now = performance.now();
+    if (now-lastFrame < 30) return;
+    if (pending && (!native || detecting)) return;
+    lastFrame = now;
     if (multipleUntil) {
       multipleUntil = 0;
       onStatus("Cadrez un seul code-barres.");
     }
     try {
-      const image = draw(ctx,video,pixels(video,zoom),1440);
-      if (native && !detecting) {
+      const rect = pixels(video,zoom);
+      const pass = tick % 6;
+      const band = ready ? scanBand(video,rect,pass,zoom) : rect;
+      const wider = band.w > rect.w;
+      const kind = wider ? "wide" : band === rect ? "full" : "strip";
+      if (!buffers.has(kind)) {
+        buffers.set(kind, document.createElement("canvas").getContext("2d",{willReadFrequently:true}));
+      }
+      const ctx = buffers.get(kind);
+      const image = draw(ctx,video,band,band === rect ? 1440 : 1920);
+      if (native && !detecting && !wider) {
         detecting = true;
         Promise.resolve().then(() => native.detect(image))
           .then(results => accept(readNative(results),from))
@@ -282,11 +334,13 @@ export function startScanner(video, onCode, onStatus, onControls) {
       }
       // Keep an occasional independent line scan for hard labels. Do not
       // stack two costly CPU reads on a frame or queue work behind a slow one.
-      if (reader && (!ready || (!pending && tick % 8 === 7))) {
+      if (reader && (!ready || (!pending && tick % 12 === 10))) {
         const code = read(reader,image,step++);
         if (code) accept([code],from);
       } else if (ready && !pending) {
-        void decodePixels(ctx, tick % 4 === 2).then(values => accept(values,from));
+        const enhance = pass === 2 ? 1 : pass === 5 ? 2 : 0;
+        const visible = wider ? image.width*rect.w/band.w : 0;
+        void decodePixels(ctx, pass === 1 || wider, enhance, visible).then(values => accept(values,from));
       }
       tick++;
     } catch { /* A frame can be unavailable during rotation. */ }

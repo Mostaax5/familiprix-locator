@@ -94,10 +94,20 @@ db.commit();db.close()
         const ctx=canvas.getContext('2d');
         function draw(){
           ctx.fillStyle='white';ctx.fillRect(0,0,1280,720);
+          if(window.label==='blank')return;
+          ctx.save();
+          const test=window.label;
+          if(test){
+            ctx.translate(640+Math.round(6*Math.sin(performance.now()/100)),360);
+            if(test==='tilted')ctx.rotate(Math.PI/9);
+            if(test==='blurred')ctx.filter='blur(1.4px)';
+            if(test==='cropped')ctx.scale(2.3,1);
+          }
           ctx.fillStyle='black';
           for(const [width,offsets] of [[3,[0,6,27,33,57,90,111,138,144,165,186,192,228,234,255,270,276,282]],
               [6,[18,66,78,102,129]],[12,[39]],[9,[117,150,171,198,213,243]]])
-            for(const x of offsets)ctx.fillRect((window.atEdge?80:490)+x,266,width,188);
+            for(const x of offsets)ctx.fillRect((test?-142:window.atEdge?80:490)+x,test?-32:266,width,test?64:188);
+          ctx.restore();
         }
         draw();
         window.barcodePhoto=canvas.toDataURL();
@@ -140,6 +150,25 @@ db.commit();db.close()
     await page.click('[data-zoom="1"]');
     await page.locator('#locations p').first().waitFor({timeout:5000});
     assert.equal(await page.evaluate(()=>window.workerRead),true);
+    // The iPad path has no native reader. Wait past the old slowdown, then
+    // present a moving, inclined short label and two other difficult UPCs.
+    await page.setViewportSize({width:820,height:1180});
+    await page.evaluate(()=>{
+      window.BarcodeDetector=undefined;
+      window.atEdge=false;
+      localStorage.setItem('familiprixZoom','2');
+    });
+    for (const label of ['tilted','cropped','blurred']) {
+      await page.evaluate(()=>{window.label='blank';window.workerRead=false;});
+      await page.click('#again');
+      await page.waitForFunction(()=>document.querySelector('#video').readyState>=2);
+      if(label==='tilted')await page.waitForTimeout(1800);
+      await page.evaluate(value=>{window.label=value;},label);
+      await page.waitForFunction(()=>document.querySelector('#barcode').value==='062107004053',null,{timeout:3000});
+      assert.equal(await page.evaluate(()=>window.testTrack.readyState),'ended');
+    }
+    await page.setViewportSize({width:375,height:812});
+    await page.evaluate(()=>{window.label='blank';});
     await page.evaluate(()=>{window.hardware=true;window.atEdge=false;localStorage.setItem('familiprixZoom','2');});
     await page.evaluate(()=>{
       // Simulate a camera with controls, but keep the image blank during setup.

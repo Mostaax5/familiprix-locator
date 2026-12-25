@@ -18,6 +18,11 @@ The native detector and a local JS reader can start without waiting for the
 ZXing-C++ reader worker to warm up. The worker processes one frame at a time
 and checks the full photo on file selection. Run `tests/e2e_catalogue.cjs`
 to exercise a simulated camera, hardware and digital zoom, and rotated photos.
+The public scanner alternates fast strips with full-height frames. If the
+initial decode fails, the worker retries a straightened or sharpened band.
+Only the worker can inspect a wider margin at digital zoom, and only a large
+barcode spanning the preview centre is eligible on that pass. Keep the
+separate crop buffers to avoid resizing a canvas on every camera frame.
 
 ## Employee placement and expiry scanner (static/scanner.js)
 
