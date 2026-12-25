@@ -50,7 +50,7 @@
       <button type="button" class="back-link" data-again>{{ icon('rotate-cw') }} Redétecter</button>
     </div>
     <button type="button" data-verify class="back-link" hidden></button>
-    <div class="small">{% if not local %}Photo réservée à l’équipe. {% endif %}Aucun client ni renseignement personnel.</div>
+    <div class="small">{% if not local %}{{ 'Photo publique dans la démo.' if public_demo else 'Photo réservée à l’équipe.' }} {% endif %}Aucun client ni renseignement personnel.</div>
   </div>
 </div>
 {%- endmacro %}

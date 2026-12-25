@@ -31,6 +31,15 @@ async function secureFetch(url, options = {}) {
     window.clearTimeout(deadline);
     options.signal?.removeEventListener('abort', forwardAbort);
   }
+  // A replaced demo instance has no old cookies. Only retry an explicit
+  // pre-dispatch refusal, never a timeout or a potentially committed change.
+  if (!skipAuthHandling && window.AppConfig?.publicDemo && (res.status === 401 || res.status === 403)) {
+    const failure = await res.clone().json().catch(() => ({}));
+    if (['authentication_required', 'csrf_rejected'].includes(failure.code)
+        && await window.AppLock.initializeAuth()) {
+      return secureFetch(url, {...options, skipAuthHandling:true});
+    }
+  }
   if (!skipAuthHandling && (res.status === 401 || res.status === 428)) {
     let payload = {};
     try { payload = await res.clone().json(); } catch (_) {}

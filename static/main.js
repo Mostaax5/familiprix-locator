@@ -439,9 +439,10 @@ async function bootApp() {
   updateNetworkStatus();
   updateLockUi();
   await initializeAuth();
-  if (window.location.hash === '#placement') {
+  const setup = window.location.hash === '#initialiser' && isUnlocked();
+  if (setup || window.location.hash === '#placement') {
     window.history.replaceState(null, '', '/operations');
-    if (isUnlocked()) localStorage.setItem(STORAGE_KEYS.activeTab, 'scan');
+    if (isUnlocked()) localStorage.setItem(STORAGE_KEYS.activeTab, setup ? 'add' : 'scan');
     else showLockModal('scan');
   }
   _appLoadPromise = _loadAppData().then(() => {
@@ -449,6 +450,9 @@ async function bootApp() {
     return true;
   }).finally(() => { _appLoadPromise = null; });
   await _appLoadPromise;
+  if (setup && document.getElementById('add')?.classList.contains('active')) {
+    showPlanPanel('setup');
+  }
 }
 
 bootApp();

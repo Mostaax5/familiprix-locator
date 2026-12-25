@@ -336,7 +336,9 @@ class MemorySafetyTests(unittest.TestCase):
             with patch.object(
                 products, "connect_db", return_value=fake_db,
             ) as connect, patch.object(
-                products, "_employee_product_corpus", return_value=corpus,
+                products, "_products_corpus", return_value=corpus,
+            ), patch.object(
+                products, "product_search_generation", return_value=99,
             ), patch.object(products, "release_unused_memory"):
                 status = products.warm_product_payload_cache()
                 generated_paths = [

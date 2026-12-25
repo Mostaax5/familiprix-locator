@@ -27,6 +27,11 @@ const STORAGE_KEYS = {
   store: 'familiprixStore'
 };
 
+const publicDemo = document.body?.dataset?.publicDemo === 'true';
+if (publicDemo) {
+  for (const key of Object.keys(STORAGE_KEYS)) STORAGE_KEYS[key] += ':demo';
+}
+
 // Store identity is supplied by the server, never selected by browser input.
 const STORES = (() => {
   const element = document.getElementById('store-config');
@@ -86,4 +91,4 @@ const SEARCH_STOPWORDS = new Set([
   'utiliser','vous','why','you'
 ]);
 
-window.AppConfig = { STORAGE_KEYS, LOCKED_TABS, SEARCH_STOPWORDS, STORES };
+window.AppConfig = { STORAGE_KEYS, LOCKED_TABS, SEARCH_STOPWORDS, STORES, publicDemo };

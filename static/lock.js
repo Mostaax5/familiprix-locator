@@ -68,7 +68,7 @@ function updateLockUi() {
   };
   for (const [tab, label] of Object.entries(labels)) {
     const button = document.getElementById(`tabBtn-${tab}`);
-    const protectedTab = tab !== 'scan' && LOCKED_TABS.has(tab) && !unlocked;
+    const protectedTab = !window.AppConfig?.publicDemo && tab !== 'scan' && LOCKED_TABS.has(tab) && !unlocked;
     if (button?.dataset) {
       const symbol = {search:'store', client:'search', expiry:'calendar-days', scan:'scan-barcode', add:'map'}[tab];
       if (button.dataset.locked !== String(protectedTab)) {
@@ -96,6 +96,12 @@ function _savedEditorName() {
 }
 
 function showLockModal(pendingTab) {
+  if (window.AppConfig?.publicDemo) {
+    void initializeAuth().then(ok => {
+      if (ok && pendingTab) window.resumeAuthenticatedApp?.(pendingTab);
+    });
+    return;
+  }
   if (pendingTab && LOCKED_TABS.has(pendingTab)) _pendingLockedTab = pendingTab;
   const modal = document.getElementById('lockModal');
   if (!modal) return;
@@ -134,9 +140,21 @@ window.addEventListener?.('hashchange', () => {
   if (window.location.hash.startsWith('#owner=')) window.location.reload();
 });
 
-async function initializeAuth() {
+let _demoStart;
+function initializeAuth() {
+  if (!window.AppConfig?.publicDemo) return _initializeAuth();
+  if (!_demoStart) {
+    _demoStart = _initializeAuth().then(ok => {
+      document.getElementById('demo-error').hidden = ok;
+      return ok;
+    }).finally(() => { _demoStart = null; });
+  }
+  return _demoStart;
+}
+
+async function _initializeAuth() {
   const ownerLink = /^#owner=([A-Za-z0-9_-]{43})$/.exec(window.location?.hash || '');
-  if (ownerLink) {
+  if (ownerLink && !window.AppConfig?.publicDemo) {
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
     try {
       const result = await secureFetch('/api/auth/owner-link', {
@@ -161,16 +179,16 @@ async function initializeAuth() {
     });
     const data = await response.json();
     if (typeof data.account_mode === 'boolean') _authState.accountMode = data.account_mode;
-    if (!response.ok || !data.authenticated) {
+    if (!response.ok || !data.authenticated || Boolean(data.public_demo) !== Boolean(window.AppConfig?.publicDemo)) {
       _clearAuthState();
-      clearSensitiveBrowserData();
+      if (!window.AppConfig?.publicDemo) clearSensitiveBrowserData();
       return false;
     }
     _applyAuthState(data);
     return true;
   } catch (_) {
     _clearAuthState();
-    clearSensitiveBrowserData();
+    if (!window.AppConfig?.publicDemo) clearSensitiveBrowserData();
     return false;
   }
 }
@@ -255,6 +273,11 @@ async function lockApp() {
 }
 
 function handleAuthFailure() {
+  if (window.AppConfig?.publicDemo) {
+    _clearAuthState();
+    void initializeAuth();
+    return;
+  }
   const activeTab = localStorage.getItem(STORAGE_KEYS.activeTab) || 'search';
   _clearAuthState();
   clearSensitiveBrowserData();

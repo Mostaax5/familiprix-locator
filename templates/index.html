@@ -19,7 +19,7 @@
 <link rel="stylesheet" href="/static/operations.css{{ asset_q }}"/>
 <link rel="stylesheet" href="/static/workspace.css{{ asset_q }}"/>
 </head>
-<body>
+<body{% if public_demo %} data-public-demo="true"{% endif %}>
 
 {% macro icon(name) -%}<svg aria-hidden="true" class="icon"><use href="/static/vendor/controls.svg{{ asset_q }}#{{ name }}"/></svg>{%- endmacro %}
 <header class="workspace-header">
@@ -27,7 +27,7 @@
     <img src="/static/icon.svg{{ asset_q }}" alt="" width="36" height="36"/>
     <h1 id="storeLabel">Familiprix</h1>
     <span id="networkStatus" role="status"><span class="status-dot"></span>En ligne</span>
-    <button class="tool-icon" type="button" id="lockButton" hidden onclick="lockApp()" title="Verrouiller la session" aria-label="Verrouiller la session">{{ icon('lock-open') }}</button>
+    {% if not public_demo %}<button class="tool-icon" type="button" id="lockButton" hidden onclick="lockApp()" title="Verrouiller la session" aria-label="Verrouiller la session">{{ icon('lock-open') }}</button>{% endif %}
     <button class="tool-icon" type="button" aria-controls="deviceSettings" aria-expanded="false" id="settingsToggle" onclick="toggleDeviceSettings()" title="Réglages de l’appareil" aria-label="Réglages de l’appareil">{{ icon('settings') }}</button>
   </div>
   <div id="deviceSettings" class="app-shell" hidden>
@@ -46,17 +46,22 @@
     <div id="editorSessionInfo" class="inline-note">Votre session permet d’identifier les modifications du magasin.</div>
     <div id="employeeAccountInfo" class="inline-note" hidden></div>
     <button id="employeeManageButton" class="btn btn-outline" onclick="openEmployeeManager()" hidden>Gérer les employés</button>
-    <button id="employeePasswordButton" class="btn btn-outline" onclick="openEmployeePassword()" hidden>Changer mon mot de passe</button>
+    {% if not public_demo %}<button id="employeePasswordButton" class="btn btn-outline" onclick="openEmployeePassword()" hidden>Changer mon mot de passe</button>{% endif %}
     <div id="backendStatusInfo" class="inline-note" hidden></div>
   </div>
 </div>
 <div class="tabs">
   <button class="tab active" id="tabBtn-search" onclick="switchTab('search')">Accueil</button>
   <button class="tab" id="tabBtn-client" onclick="window.location.assign('/')">Trouver</button>
-  <button class="tab" id="tabBtn-expiry" onclick="switchTab('expiry')">Dates 🔒</button>
+  <button class="tab" id="tabBtn-expiry" onclick="switchTab('expiry')">Dates</button>
   <button class="tab" id="tabBtn-scan" onclick="window.location.assign('/scan')">Scan</button>
-  <button class="tab" id="tabBtn-add" onclick="switchTab('add')">Plan 🔒</button>
+  <button class="tab" id="tabBtn-add" onclick="switchTab('add')">Plan</button>
 </div>
+{% if public_demo %}
+<div class="demo-notice">Essai public : données temporaires visibles et modifiables par tous.
+  <span id="demo-error" role="alert" hidden>Démo indisponible. <a href="/operations">Réessayer</a></span>
+</div>
+{% endif %}
 </header>
 
 <!-- ── EXPIRY TAB ── -->
@@ -652,6 +657,7 @@
     <div id="exportImportMsg"></div>
   </div>
 
+  {% if not public_demo %}
   <div data-owner-only class="card">
     <div class="section-title">Sauvegarde GitHub Gist</div>
     <div id="gistStatusMsg" class="section-note">Vérification...</div>
@@ -661,6 +667,7 @@
     </div>
     <div id="gistMsg"></div>
   </div>
+  {% endif %}
 
   </div>
   <div id="plan-aisles" class="plan-view">
@@ -729,6 +736,7 @@
   </div>
 </div>
 
+{% if not public_demo %}
 <!-- ── LOCK MODAL ── -->
 <div id="lockModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.72);z-index:3000;align-items:center;justify-content:center;padding:16px">
   <div style="background:#fff;border-radius:8px;padding:28px 22px 22px;width:min(380px,100%);max-height:100%;overflow:auto;box-sizing:border-box;box-shadow:0 16px 48px rgba(0,0,0,.35);text-align:center">
@@ -753,6 +761,7 @@
   </div>
 </div>
 
+{% endif %}
 <dialog id="section-photo-dialog" aria-labelledby="section-photo-title">
   <div class="photo-actions">
     <strong id="section-photo-title"></strong>
@@ -782,7 +791,8 @@
 </dialog>
 <dialog id="employeeManagerDialog" class="employee-dialog" aria-labelledby="employeeManagerTitle">
   <h2 id="employeeManagerTitle">Équipe du magasin</h2>
-  <p>Chaque employé utilise son propre compte. Désactiver un compte ferme ses sessions.</p>
+  {% if public_demo %}<p>Profils fictifs et publics. Utilisez des noms inventés.</p>
+  {% else %}<p>Chaque employé utilise son propre compte. Désactiver un compte ferme ses sessions.</p>{% endif %}
   <div id="employeeList"></div>
   <h3 id="employeeFormTitle">Ajouter un employé</h3>
   <form id="employeeForm" onsubmit="event.preventDefault();saveEmployeeAccount()">
@@ -790,7 +800,7 @@
     <label for="employeeAccountLogin">Identifiant</label><input id="employeeAccountLogin" required maxlength="60" autocomplete="off">
     <label for="employeeDisplayName">Nom affiché</label><input id="employeeDisplayName" required maxlength="60" autocomplete="off">
     <label for="employeeRole">Accès</label><select id="employeeRole"><option value="employee">Employé — modifier le magasin</option><option value="viewer">Lecture seule</option><option value="owner">Propriétaire — gérer l'équipe et les sauvegardes</option></select>
-    <label for="employeeAccountPassword">Mot de passe (15 caractères minimum; vide pour conserver)</label><input id="employeeAccountPassword" type="password" minlength="15" maxlength="128" autocomplete="new-password">
+    {% if not public_demo %}<label for="employeeAccountPassword">Mot de passe (15 caractères minimum; vide pour conserver)</label><input id="employeeAccountPassword" type="password" minlength="15" maxlength="128" autocomplete="new-password">{% endif %}
     <label><input id="employeeActive" type="checkbox" checked> Compte actif</label>
     <p id="employeeFormError" role="alert"></p>
     <button class="btn" type="submit" id="employeeSaveButton">Enregistrer</button>
@@ -798,6 +808,7 @@
   </form>
   <button class="btn btn-outline" onclick="document.getElementById('employeeManagerDialog').close()">Fermer</button>
 </dialog>
+{% if not public_demo %}
 <dialog id="employeePasswordDialog" class="employee-dialog" aria-labelledby="employeePasswordTitle">
   <h2 id="employeePasswordTitle">Changer mon mot de passe</h2>
   <form onsubmit="event.preventDefault();saveEmployeePassword()">
@@ -809,6 +820,7 @@
   <button class="btn btn-outline" onclick="document.getElementById('employeePasswordDialog').close()">Fermer</button>
 </dialog>
 
+{% endif %}
 <script src="/static/vendor/zxing-library-0.21.3.min.js{{ asset_q }}"></script>
 <script src="/static/catalogue/retail-code.js{{ asset_q }}"></script>
 <script src="/static/scanner.js{{ asset_q }}"></script>

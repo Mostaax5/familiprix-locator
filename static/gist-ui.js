@@ -1,6 +1,7 @@
 // ── GitHub Gist backup ────────────────────────────────────────────────────────
 async function loadGistStatus() {
   const statusEl = document.getElementById('gistStatusMsg');
+  if (!statusEl) return;
   const actionsEl = document.getElementById('gistActions');
   try {
     const {res, data} = await apiFetch('/api/gist/status');

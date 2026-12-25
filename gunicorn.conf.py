@@ -1,4 +1,11 @@
 import os
+import tempfile
+
+from public_demo import requested
+
+
+if requested(os.environ):
+    os.environ["_LOCATOR_SANDBOX_DIR"] = tempfile.mkdtemp(prefix="locator-demo-")
 
 
 # Gunicorn auto-loads this file from the working directory, so these settings

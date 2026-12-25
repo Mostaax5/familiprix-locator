@@ -10,6 +10,11 @@ from urllib.parse import urlsplit
 from flask import Flask, render_template, send_from_directory, jsonify, request, g
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
+import public_demo
+
+# Select the isolated data source before importing any DB, AI or backup clients.
+_DEMO_PATH = public_demo.configure()
+
 from database import (
     close_db, ensure_product_data_ready, get_backend_summary, get_db, init_db,
     product_data_schema_status,
@@ -74,6 +79,14 @@ def _preload_idna_codec():
 _preload_idna_codec()
 
 app = Flask(__name__)
+if _DEMO_PATH:
+    public_demo.prepare(_DEMO_PATH)
+    app.config["PUBLIC_DEMO"] = True
+
+
+@app.context_processor
+def access_profile():
+    return {"public_demo": bool(_DEMO_PATH)}
 
 
 def _bounded_env_int(name, default, minimum, maximum):
@@ -127,7 +140,7 @@ except ImportError:
 # behind a dead site and blocked recovery. The failure is remembered and exposed
 # by /api/system/info so the phones can say WHY there is no data.
 DB_BOOT_ERROR = ""
-_ASYNC_RENDER_BOOT = bool(
+_ASYNC_RENDER_BOOT = not _DEMO_PATH and bool(
     os.environ.get("RENDER_EXTERNAL_URL", "").strip()
     or os.environ.get("RENDER", "").strip()
 )
@@ -136,7 +149,7 @@ app.config["DB_BOOT_PENDING"] = DB_BOOT_PENDING
 
 # Keep local setup deterministic. On Render the same work runs below after the
 # app object is ready, so a busy PostgreSQL lock cannot block /healthz.
-if not _ASYNC_RENDER_BOOT and os.environ.get("APP_START_SERVICES", "1") != "0":
+if not _DEMO_PATH and not _ASYNC_RENDER_BOOT and os.environ.get("APP_START_SERVICES", "1") != "0":
     try:
         init_db()
     except Exception as exc:  # noqa: BLE001 — any DB failure must not kill the boot
@@ -207,7 +220,7 @@ def _asset_version():
         "templates/shelf_test.html", "templates/_shelf_photo.html", "static/section-setup.js",
         "static/shelf-vision.js", "static/section-zones.js", "static/section-photos.js",
         "templates/index.html", "static/style.css", "static/scanner.js",
-        "static/api.js", "static/config.js", "static/store.js", "static/lock.js",
+        "static/api.js", "static/config.js", "static/store.js", "static/lock.js", "static/employees.js",
         "static/search.js", "static/gist-ui.js", "static/ai-ui.js",
         "static/scan-ui.js", "static/expiry-ui.js", "static/layout-ui.js",
         "static/main.js", "static/workspace.css", "static/vendor/controls.svg",
@@ -253,7 +266,7 @@ def livez():
 def dependencies():
     from health import dependency_status
     status = dependency_status()
-    response = jsonify({**status, "cached_search_available": product_search_cache_ready()})
+    response = jsonify({**status, "public_demo": bool(_DEMO_PATH), "cached_search_available": product_search_cache_ready()})
     response.headers["Cache-Control"] = "no-store"
     return response, (200 if status["database_available"] else 503)
 

@@ -316,6 +316,8 @@ def _revoke_session(db, session):
 
 
 def _session_cookie_name() -> str:
+    if current_app.config.get("PUBLIC_DEMO"):
+        return "__Host-familiprix_demo" if current_app.config.get("AUTH_COOKIE_SECURE") else "familiprix_demo"
     return HOST_SESSION_COOKIE if current_app.config.get("AUTH_COOKIE_SECURE") else SESSION_COOKIE
 
 
@@ -339,7 +341,7 @@ def _clear_session_cookie(response):
         samesite="Strict",
         path="/",
     )
-    if _session_cookie_name() != SESSION_COOKIE:
+    if _session_cookie_name() == HOST_SESSION_COOKIE:
         response.delete_cookie(SESSION_COOKIE, httponly=True, samesite="Strict", path="/")
 
 
@@ -477,6 +479,10 @@ def protect_api_request():
         return None
     if request.path.startswith(("/api/auth/", "/api/admin/")) and request.content_length is not None and request.content_length > 8192:
         return _json_error("Demande trop volumineuse.", 413, "request_too_large")
+    if current_app.config.get("PUBLIC_DEMO") and request.path in {
+        "/api/auth/password", "/api/auth/login", "/api/auth/owner-link",
+    }:
+        return _json_error("La démo fonctionne sans mot de passe.", 403, "demo_access")
     if request.path in _PUBLIC_AUTH_PATHS:
         return None
     if _is_public_api_request():
@@ -541,6 +547,18 @@ def auth_status():
     try:
         had_cookie = bool(request.cookies.get(_session_cookie_name(), ""))
         session = _load_session()
+        if current_app.config.get("PUBLIC_DEMO") and not session:
+            db = get_db()
+            account = db.execute("SELECT * FROM employee_accounts WHERE login='demo' AND active=1 AND role='owner'").fetchone()
+            if not account or db.backend != "sqlite":
+                return _json_error("Démo indisponible.", 503, "demo_unavailable")
+            _prune_auth_data(db)
+            token, _, csrf, expires = _create_session(db, "demo", dict(account), personal=True)
+            db.commit()
+            response = jsonify(authenticated=True, public_demo=True, username="demo", display_name=account["display_name"],
+                               account_mode=True, role="owner", csrf_token=csrf, expires_at=expires)
+            _set_session_cookie(response, token, personal=True)
+            return response
         if not session:
             response = jsonify({"authenticated": False, "account_mode": accounts.enabled(get_db())})
             if had_cookie:
@@ -557,6 +575,7 @@ def auth_status():
         _stored, rotation_required, _source = _password_record(db)
         return jsonify({
             "authenticated": True,
+            "public_demo": bool(current_app.config.get("PUBLIC_DEMO")),
             "username": g.auth_username,
             "csrf_token": g.auth_csrf_token,
             "expires_at": g.auth_expires_at,
@@ -849,6 +868,11 @@ def manage_employees(account_id=None):
     body = _json_object()
     if body is None:
         return _json_error("Un objet JSON est requis.", 400, "invalid_json")
+    if current_app.config.get("PUBLIC_DEMO"):
+        if account_id == g.auth_account["id"]:
+            return _json_error("Le profil de démonstration est fixe.", 400, "demo_owner")
+        # Test identities cannot be used for sign-in or retain submitted passwords.
+        body["password"] = "" if account_id else secrets.token_urlsafe(32)
     try:
         accounts.lock_accounts(db)
         # Recheck inside the mutation lock: a concurrently revoked manager must

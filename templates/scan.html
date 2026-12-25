@@ -20,7 +20,9 @@
   </div></header>
   <main>
     <div class="heading">
-      <div><span class="store">{{ store_config.name }}</span><h1>Scanner un produit</h1></div>
+      <div><span class="store">{{ store_config.name }}</span><h1>Scanner un produit</h1>
+        {% if public_demo %}<small>Les fiches et photos ajoutées au catalogue sont publiques.</small>{% endif %}
+      </div>
       <button id="again" type="button" hidden>{{ icon('scan-barcode') }}Suivant</button>
     </div>
     <section id="capture">

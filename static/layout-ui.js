@@ -286,7 +286,7 @@ function compactSnapshotText(product, keepImage=true) {
   return compact;
 }
 
-const PRODUCT_MEDIA_DB_NAME = 'familiprix-locator-product-media';
+const PRODUCT_MEDIA_DB_NAME = 'familiprix-locator-product-media' + (window.AppConfig?.publicDemo ? '-demo' : '');
 const PRODUCT_MEDIA_STORE = 'snapshots';
 const PRODUCT_MEDIA_KEY = 'placed-media-v2';
 let _productMediaDbPromise = null;
@@ -1455,7 +1455,7 @@ let planStructureHoverNode = null;
 let planStructureSuppressClickUntil = 0;
 let planLastUndoAction = null;
 let planUndoBusy = false;
-const PLAN_MOVE_UNDO_STORAGE_KEY = 'familiprix_plan_move_undo_v1';
+const PLAN_MOVE_UNDO_STORAGE_KEY = 'familiprix_plan_move_undo_v1' + (window.AppConfig?.publicDemo ? ':demo' : '');
 const PLAN_MOVE_UNDO_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function _planScopeKey(...parts) {

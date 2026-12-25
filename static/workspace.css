@@ -19,6 +19,9 @@ button:disabled {cursor:default}
 .sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0;border:0}
 .icon {width:21px;height:21px;vertical-align:middle;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .workspace-header {position:sticky;top:0;z-index:12;background:white;border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+.demo-notice {background:#fff5d8;color:#614410;padding:5px 12px;text-align:center;font-size:13px;line-height:1.35}
+.demo-notice a {color:var(--link);font-weight:700}
+html:has([data-public-demo]) {scroll-padding-top:calc(178px + env(safe-area-inset-top))}
 .masthead,.workspace-header .tabs,.section.content {max-width:var(--width);margin:auto;padding-inline:var(--gutter)}
 .masthead {display:flex;gap:10px;align-items:center;min-height:64px}
 .masthead h1 {font-size:19px;line-height:1.25;font-weight:750;margin-right:auto;min-width:0;overflow-wrap:anywhere}

@@ -1782,6 +1782,7 @@ def product_payload_cache_ready():
     with _PRODUCT_PAYLOAD_LOCK:
         return bool(
             target_key
+            and target_key[1] == product_search_generation()
             and _PRODUCT_PAYLOAD_STATE.get("key") == target_key
             and os.path.isfile(_PRODUCT_PAYLOAD_STATE.get("raw_path", ""))
             and os.path.isfile(_PRODUCT_PAYLOAD_STATE.get("gzip_path", ""))
@@ -1885,11 +1886,13 @@ def warm_product_payload_cache(*, blocking=True):
         if product_payload_cache_ready():
             return product_payload_cache_status()
         db = connect_db()
-        corpus = _employee_product_corpus(db)
-        target_key = _product_payload_target_key()
-        if not target_key:
-            raise RuntimeError("Le catalogue produits n'est pas initialise.")
+        # Search may serve the previous generation during refresh. A full
+        # plan reload after an edit must instead contain the committed slots.
         with memory_intensive_task("product_payload_warm", priority=True):
+            corpus = _products_corpus(db, allow_identifier_stale=True)
+            target_key = _product_payload_target_key()
+            if not target_key:
+                raise RuntimeError("Le catalogue produits n'est pas initialise.")
             status = _build_product_payload_files(corpus, target_key)
         return status
     finally:

@@ -139,10 +139,11 @@ function picture(src) {
 }
 
 function scope() {
+  const demo = document.body.dataset.store === "public-demo";
   const shared = active.auth?.authenticated && active.auth.role !== "viewer"
-    && active.store === "absent";
+    && Boolean(active.auth.public_demo) === demo && active.store === "absent";
   active.shared = shared;
-  $("save").textContent = shared ? "Ajouter au catalogue" : "Enregistrer sur cet appareil";
+  $("save").textContent = shared ? (demo ? "Ajouter à la démo publique" : "Ajouter au catalogue") : "Enregistrer sur cet appareil";
   $("scope").textContent = shared ? "Sans emplacement pour le moment." :
     "Fiche locale uniquement. Le catalogue partagé ne sera pas modifié.";
 }
@@ -346,7 +347,7 @@ $("details").onsubmit = async e => {
       const result = await api("/api/scan/add", {method:"POST", headers:{"Content-Type":"application/json",
         "X-CSRF-Token":item.auth.csrf_token},body:JSON.stringify(product)});
       if (!result?.success || result.barcode !== item.code) throw new Error("Ajout non confirmé.");
-      message("saved", "Ajouté au catalogue du magasin.");
+      message("saved", item.auth.public_demo ? "Ajouté à la démo publique." : "Ajouté au catalogue du magasin.");
     } else {
       await local("readwrite", store => store.put(product));
       message("saved", "Enregistré sur cet appareil uniquement.");

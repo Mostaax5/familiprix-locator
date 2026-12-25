@@ -41,8 +41,10 @@ function resetEmployeeForm(account = null) {
   document.getElementById('employeeRole').value = account?.role || 'employee';
   document.getElementById('employeeActive').checked = account ? Boolean(account.active) : true;
   const password = document.getElementById('employeeAccountPassword');
-  password.value = '';
-  password.required = !account;
+  if (password) {
+    password.value = '';
+    password.required = !account;
+  }
   document.getElementById('employeeFormTitle').textContent = account ? 'Modifier le compte' : 'Ajouter un employé';
   document.getElementById('employeeFormError').textContent = '';
 }
@@ -62,7 +64,8 @@ async function loadEmployees() {
     edit.type = 'button';
     edit.textContent = 'Modifier';
     edit.addEventListener('click', () => resetEmployeeForm(account));
-    row.append(label, edit);
+    row.append(label);
+    if (!window.AppConfig?.publicDemo || account.login !== 'demo') row.append(edit);
     list.append(row);
   });
 }
@@ -89,9 +92,10 @@ async function saveEmployeeAccount() {
         display_name: document.getElementById('employeeDisplayName').value,
         role: document.getElementById('employeeRole').value,
         active: document.getElementById('employeeActive').checked,
-        password: document.getElementById('employeeAccountPassword').value}),
+        password: document.getElementById('employeeAccountPassword')?.value}),
     });
-    document.getElementById('employeeAccountPassword').value = '';
+    const password = document.getElementById('employeeAccountPassword');
+    if (password) password.value = '';
     if (!res.ok) throw new Error(data?.error || 'Enregistrement impossible.');
     resetEmployeeForm();
     await initializeAuth(); // Self changes revoke the old session too.

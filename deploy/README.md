@@ -101,3 +101,18 @@ and locations, quarantines uncertain descriptions/photos, and reconstructs only
 observed layout bounds. It cannot recover empty fixtures, labels, expiry history,
 accounts, unplaced reference products or original field evidence. Its manifest
 explicitly marks those omissions. It never accesses the production database.
+
+## Public testing
+
+The existing familiprix-locator.onrender.com demo service uses the passwordless
+profile. Set `APP_ACCESS_MODE=store` on that service and redeploy **before**
+switching it back to real operations. Other deployments default to authenticated
+store access. The demo is selected only at startup, never by a request or outage.
+
+`APP_ACCESS_MODE=public-demo` runs a disposable demo with `gunicorn app:app`.
+It ignores the configured database and Gist, uses a dedicated SQLite directory,
+and starts with four example packages and one example planogram. Anyone can
+view, export, edit or delete the test data. Do not import private backups or
+customer records. Demo changes can disappear on restart or redeployment.
+Open `/operations#initialiser` and use 070942002011 then 063848907665 as
+example anchors for an unused aisle.
