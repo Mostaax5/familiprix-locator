@@ -7346,6 +7346,7 @@ def section_photo():
             WHERE aisle=? AND side=? AND section=?""", (aisle,side,str(number))).fetchone()
         version = record["updated"] if record else ""
         if not editing:
+            markers, slopes = section_photos.saved_geometry(record)
             # A search result may predate both the plan and its replacement photo.
             target = [request.args.get(k) for k in ("product_id", "barcode", "shelf", "position")]
             placement_current = "shelf" not in request.args or any(
@@ -7353,7 +7354,7 @@ def section_photo():
             response = jsonify(sizes=sizes, key=key, version=version,
                 placement_current=placement_current,
                 stale=bool(record and record["layout_key"] != key),
-                markers=json.loads(record["markers"]) if record else [],
+                markers=markers, slopes=slopes, reference=bool(record and not markers),
                 photo=section_photos.data_url(record["jpeg"]) if record else "")
             response.headers["Cache-Control"] = "private, no-store"
             return response
@@ -7364,11 +7365,11 @@ def section_photo():
             db.execute("DELETE FROM section_photos WHERE aisle=? AND side=? AND section=?",
                        (aisle,side,str(number)))
         else:
-            markers = section_photos.validate_markers(body.get("markers"))
-            if len(markers) != len(sizes):
+            markers, slopes = section_photos.geometry(body)
+            if markers and len(markers) != len(sizes):
                 return jsonify(error="Le nombre de tablettes diffère du plan."), 409
             jpeg = section_photos.clean_photo(body.get("photo"))
-            section_photos.save(db, location, key, jpeg, markers, utc_now_iso())
+            section_photos.save(db, location, key, jpeg, markers, slopes, utc_now_iso())
         db.commit()
         return jsonify(success=True)
     except ValueError as exc:
@@ -7399,7 +7400,9 @@ def setup_section():
         return jsonify(error="Vérifiez l’allée, le côté et la section."), 400
     db = get_db()
     try:
-        markers = section_photos.validate_markers(data["markers"]) if "markers" in data else None
+        markers = slopes = None
+        if "markers" in data or "slopes" in data or data.get("reference") is True:
+            markers, slopes = section_photos.geometry(data)
         match = find_section(db, data.get("scans"), len(markers) if markers else None)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
@@ -7421,13 +7424,15 @@ def setup_section():
         return jsonify(error="Des tablettes nommées seraient supprimées. Vérifiez le plan."), 409
     stamp = [aisle, side, number, match["source"], match["first"], match["last"],
              data["scans"], row["modified_at"] if row else None, previous, markers]
+    if slopes and any(slopes):
+        stamp.append(slopes)
     preview = hashlib.sha256(json.dumps(stamp).encode()).hexdigest()
     confirm = data.get("confirm") is True
     photo = None
     if confirm:
         if data.get("preview") != preview:
             return jsonify(error="Le plan ou les repères ont changé. Recalculez l’aperçu."), 409
-        if markers:
+        if markers is not None:
             try:
                 photo = section_photos.clean_photo(data.get("photo"))
             except ValueError as exc:
@@ -7460,7 +7465,7 @@ def setup_section():
         "aisle": aisle, "side": side, "start_section": number,
         "tablette_start": match["first"], "tablette_end": match["last"],
         "products": match["products"], "plano": match["plano"],
-    }, username, initializing=True, section_photo_data=(photo, markers) if photo else None)
+    }, username, initializing=True, section_photo_data=(photo, markers, slopes) if photo else None)
     if isinstance(result, tuple):
         db.rollback()
     return result

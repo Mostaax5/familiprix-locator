@@ -19,6 +19,30 @@ def validate_markers(value):
     return value
 
 
+def geometry(body):
+    # An empty list is reserved for an explicit reference-only photo. It
+    # never participates in PDF matching or produces a position overlay.
+    if body.get("reference") is True:
+        if "markers" in body or "slopes" in body:
+            raise ValueError("Une photo repère ne doit pas contenir de lignes.")
+        return [], []
+    rows = validate_markers(body.get("markers"))
+    slopes = body.get("slopes", [0] * len(rows))
+    if (not isinstance(slopes, list) or len(slopes) != len(rows)
+            or any(type(v) not in (int, float) or not -0.21 <= v <= 0.21 for v in slopes)):
+        raise ValueError("Inclinaison des tablettes invalide.")
+    return rows, slopes
+
+
+def saved_geometry(record):
+    if not record:
+        return [], []
+    value = json.loads(record["markers"])
+    if isinstance(value, list):  # Original horizontal markers.
+        return value, [0] * len(value)
+    return value["rows"], value["slopes"]
+
+
 def clean_photo(value):
     prefix = "data:image/jpeg;base64,"
     if not isinstance(value, str) or len(value) > 1_200_000 or not value.startswith(prefix):
@@ -51,12 +75,13 @@ def snapshot(db, row, location):
     return sizes, key, placements
 
 
-def save(db, location, layout_key, jpeg, markers, now):
+def save(db, location, layout_key, jpeg, markers, slopes, now):
     aisle, side, number = location
+    values = {"rows": markers, "slopes": slopes} if any(slopes) else markers
     db.execute("""INSERT INTO section_photos (aisle,side,section,jpeg,markers,layout_key,updated)
         VALUES (?,?,?,?,?,?,?) ON CONFLICT(aisle,side,section) DO UPDATE SET
         jpeg=excluded.jpeg,markers=excluded.markers,layout_key=excluded.layout_key,updated=excluded.updated""",
-        (aisle, side, str(number), jpeg, json.dumps(markers), layout_key, now))
+        (aisle, side, str(number), jpeg, json.dumps(values), layout_key, now))
 
 
 def data_url(jpeg):

@@ -142,6 +142,12 @@ button:disabled {cursor:default}
 #setup-camera-status {margin-top:10px;font-size:14px}
 .photo-actions {display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .shelf-capture {margin-block:10px}
+.photo-modes {display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:10px 0;padding:3px;background:#edf1f5;border-radius:8px}
+.photo-modes button {background:none;border:0;color:var(--ink);font-size:15px;font-weight:650;border-radius:6px;min-height:44px;padding:4px}
+.photo-modes [aria-pressed=true] {background:#253947;color:white}
+.shelf-capture [data-verify] {background:#075a52;color:white;padding-inline:12px;margin-bottom:8px}
+.shelf-capture [data-state][data-checked] {color:#075a52}
+.shelf-capture .shelf-lines:not([hidden]) {cursor:crosshair}
 .photo-test {background:white}
 .photo-test [data-take] {color:white;background:var(--brand);padding-inline:16px}
 .photo-test .shelf-capture {margin-top:18px}
@@ -154,7 +160,8 @@ button:disabled {cursor:default}
 .shelf-image {position:relative;width:fit-content;max-width:100%;margin:12px auto;isolation:isolate}
 .shelf-image img {display:block;width:auto;max-width:100%;max-height:72dvh;height:auto;border-radius:6px}
 .shelf-lines {position:absolute;inset:0}
-.shelf-marker {position:absolute;display:flex;align-items:center;justify-content:space-between;height:2px;width:100%;background:#7ffce2;box-shadow:0 1px 3px #102836}
+.shelf-marker {position:absolute;display:flex;align-items:center;justify-content:space-between;height:2px;width:100%;background:#7ffce2;box-shadow:0 1px 3px #102836;transform:skewY(var(--angle))}
+.shelf-marker>* {transform:skewY(calc(-1 * var(--angle)))}
 .shelf-marker span,.shelf-marker button {display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff;background:#075a52;border:1px solid white;border-radius:6px;min-width:32px;height:28px}
 .shelf-marker [role=slider] {cursor:ns-resize;touch-action:none;user-select:none;min-width:44px;height:34px}
 .shelf-marker button {background:#293849;min-width:34px;height:34px;padding:0}

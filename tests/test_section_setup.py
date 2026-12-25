@@ -226,11 +226,14 @@ def test_section_photo_replacement_stale_delete(client):
     assert client.post(URL,json=dict(REQUEST,preview=preview['preview'],confirm=True)).status_code==200
     record = client.get(PHOTO).json
     assert record['photo']==''
-    body = dict(record,markers=[300,600,930],photo=photo())
-    assert client.post(PHOTO,json=dict(body,markers=[300,920])).status_code==409
+    body = dict(record,markers=[300,600,930],slopes=[-.1,0,.06],photo=photo())
+    assert client.post(PHOTO,json=dict(body,slopes=[0,1,0])).status_code==400
+    assert client.post(PHOTO,json=dict(body,slopes=[0,0])).status_code==400
+    assert client.post(PHOTO,json=dict(body,markers=[300,920],slopes=[0,0])).status_code==409
     assert client.post(PHOTO,json=body).status_code==200
     assert client.post(PHOTO,json=body).status_code==409
     record = client.get(PHOTO).json
+    assert record['slopes']==body['slopes'] and not record['reference']
     assert client.post(PHOTO,json=dict(record,photo=photo('red'))).status_code==200
     db = database.connect_db()
     db.execute("UPDATE products SET position='1' WHERE shelf='1'")
@@ -241,3 +244,29 @@ def test_section_photo_replacement_stale_delete(client):
     assert stale['stale'] and stale['photo'] != record['photo']
     assert client.delete(PHOTO,json=stale).status_code==200
     assert not client.get(PHOTO).json['photo']
+
+
+def test_reference_photo_does_not_choose_or_override_a_pdf(client):
+    other = rows(OTHER)
+    other[3]['tablette'] = 10
+    other[4]['tablette'] = 9
+    seed(rows(), other)
+    req = dict(REQUEST, reference=True)
+    assert client.post(URL,json=req).json['state']=='ambiguous'
+    assert client.post(URL,json=dict(req,markers=[300,600,900])).status_code==400
+    req['scans'] = [TOP,LOWER,MID]
+    preview = client.post(URL,json=req).json
+    assert preview['state']=='matched'
+    body = dict(req,confirm=True,preview=preview['preview'],photo=photo())
+    assert client.post(URL,json=dict(body,reference=False)).status_code==409
+    assert client.post(URL,json=body).status_code==200
+    record = client.get(PHOTO).json
+    assert record['reference'] and record['markers']==record['slopes']==[]
+    assert record['photo'] and len(record['sizes'])==3
+    new = dict(key=record['key'],version=record['version'],photo=photo(),markers=[300,600,900])
+    assert client.post(PHOTO,json=new).status_code==200
+    record = client.get(PHOTO).json
+    assert not record['reference'] and record['slopes']==[0,0,0]
+    assert client.post(PHOTO,json=dict(key=record['key'],version=record['version'],
+                                       photo=photo(),reference=True)).status_code==200
+    assert client.get(PHOTO).json['reference']

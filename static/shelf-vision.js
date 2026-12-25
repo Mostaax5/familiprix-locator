@@ -1,41 +1,59 @@
-// Front rails produce long, almost horizontal edges. Score contrast with
-// coverage across the frame, not the short edges of individual packages.
+// A shelf front usually forms a long light-to-shadow edge. Sample three
+// parts of the bay so a neighbouring display cannot supply the whole line.
 (() => {
-  function rails({width:w, height:h, data}) {
+  function detect({width:w, height:h, data}) {
     const gray = new Uint8Array(w*h);
     for (let i=0;i<gray.length;i++) {
       gray[i] = (data[i*4]+2*data[i*4+1]+data[i*4+2])>>2;
     }
+    const margin = Math.floor(w*0.12);
+    const stride = w>=240 ? 2 : 1;
+    const samples = Math.ceil((w-2*margin)/stride);
+    const reach = Math.max(1, Math.round(h/240));
+    const step = reach*w;
+    const offsets = new Int32Array(w);
     const scores = new Float32Array(h);
-    const margin = Math.floor(w*0.06);
-    const step = Math.max(1, Math.round(h/280));
-    for (let tilt=-8;tilt<=8;tilt++) {
-      const offsets = new Int32Array(w);
-      for (let x=0;x<w;x++) offsets[x] = Math.round((x-w/2)*tilt/80)*w + x;
-      for (let y=Math.floor(h*0.055);y<h-step;y++) {
-        let light=0, dark=0, up=0, down=0;
-        for (let x=margin;x<w-margin;x++) {
+    const slopes = new Float32Array(h);
+    // Each rail may have its own tilt because of perspective.
+    for (let tilt=-16;tilt<=16;tilt++) {
+      for (let x=margin;x<w-margin;x+=stride) offsets[x] = x+Math.round((x-w/2)*tilt/80)*w;
+      for (let y=Math.ceil(h*0.05);y<h-reach;y++) {
+        let contrast=0, left=0, middle=0, right=0;
+        for (let x=margin;x<w-margin;x+=stride) {
           const i = y*w+offsets[x];
-          if (i<step*w || i>=gray.length-step*w) continue;
-          const diff = gray[i+step*w]-gray[i-step*w];
-          if (diff>16) { light+=Math.min(100,diff); up++; }
-          if (diff< -16) { dark+=Math.min(100,-diff); down++; }
+          if (i<step || i>=gray.length-step) continue;
+          const diff = gray[i-step]-gray[i+step];
+          if (diff<=25) continue;
+          contrast+=Math.min(115,diff);
+          if (x<w*0.37) left++;
+          else if (x<w*0.63) middle++;
+          else right++;
         }
-        const score = Math.max(light*up,dark*down)/((w-2*margin)**2);
-        scores[y] = Math.max(scores[y],score);
+        const support = left+middle+right;
+        if (support<samples*0.57 || middle<samples*0.18 ||
+            Math.min(left,right)<samples*0.06) continue;
+        const score = contrast*support/(samples*samples);
+        if (score>scores[y]) {
+          scores[y] = score;
+          slopes[y] = tilt/80;
+        }
       }
     }
     const peaks = [];
     for (let y=1;y<h-1;y++) {
-      if (scores[y]>=11 && scores[y]>=scores[y-1] && scores[y]>scores[y+1]) peaks.push(y);
+      if (scores[y]>=26 && scores[y]>=scores[y-1] && scores[y]>scores[y+1]) peaks.push(y);
     }
     peaks.sort((a,b)=>scores[b]-scores[a]);
     const kept = [];
     for (const y of peaks) {
-      if (scores[y]<scores[peaks[0]]*0.21) break;
-      if (kept.every(other=>Math.abs(y-other)>h*0.052)) kept.push(y);
+      if (scores[y]<scores[peaks[0]]*0.37 || kept.length===20) break;
+      if (kept.every(other=>Math.abs(y-other)>h*0.05)) kept.push(y);
     }
-    return kept.sort((a,b)=>a-b).map(y=>Math.round(1000*y/h));
+    kept.sort((a,b)=>a-b);
+    // Missing levels, short rails and mixed fixtures need an explicit choice.
+    const uncertain = kept.length<2 || kept[0]>h*0.4 || kept.at(-1)<h*0.8 ||
+      kept.some((y,i)=>scores[y]<45 || (i>0 && y-kept[i-1]>h*0.35));
+    return {rows:kept.map(y=>Math.round(1000*y/h)), slopes:kept.map(y=>slopes[y]), uncertain};
   }
 
   // Compare image regions relative to each shelf, not raw pixel coordinates.
@@ -66,5 +84,5 @@
     });
     return changed;
   }
-  window.ShelfVision = {rails, signatures, changes};
+  window.ShelfVision = {detect, signatures, changes};
 })();

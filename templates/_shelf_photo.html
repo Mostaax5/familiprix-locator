@@ -7,13 +7,18 @@
     <input type="file" hidden accept="image/*" capture="environment">
     <input type="file" hidden accept="image/*">
   </div>
+  <div class="photo-modes" role="group" aria-label="Utilisation de la photo" hidden>
+    <button type="button" data-rails aria-pressed="false">Tablettes</button>
+    <button type="button" data-reference aria-pressed="false">Photo repère</button>
+  </div>
   <div class="small" role="status" data-state></div>
   <div data-review hidden>
     <div class="shelf-image"><img alt="Section photographiée"><div class="shelf-lines"></div></div>
-    <div class="photo-actions">
+    <div class="photo-actions" data-tools>
       <button type="button" class="back-link" data-plus>{{ icon('plus') }} Tablette</button>
       <button type="button" class="back-link" data-again>{{ icon('rotate-cw') }} Redétecter</button>
     </div>
+    <button type="button" data-verify class="back-link" hidden></button>
     <div class="small">{% if not local %}Photo réservée à l’équipe. {% endif %}Aucun client ni renseignement personnel.</div>
   </div>
 </div>

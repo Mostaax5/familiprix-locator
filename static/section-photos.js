@@ -32,10 +32,11 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  function line(layer, index, height) {
+  function line(layer, index, height, slope=0) {
     const node = document.createElement('div');
     node.className = 'shelf-marker';
     node.style.top = height/10 + '%';
+    node.style.setProperty('--angle', Math.atan(slope)+'rad');
     const badge = document.createElement('span');
     badge.textContent = 'T'+(index+1);
     node.append(badge);
@@ -48,21 +49,45 @@
     const [camera,file] = root.querySelectorAll('input');
     const state = get('[data-state]'), layer = get('.shelf-lines');
     const review = get('[data-review]'), img = get('img'), plus = get('[data-plus]');
-    let current, rows = [], original = [], revision = 0, busy = false;
+    const modes = get('.photo-modes'), verify = get('[data-verify]');
+    let current, rows = [], slopes = [], original, revision = 0, busy = false;
+    let reference = false, verified = false;
+    const needsReview = () => !reference && (rows.length<2 || (original?.uncertain && !verified));
     function clear() {
       revision++;
       current = null;
       busy = false;
-      original = rows = [];
+      original = null;
+      reference = verified = false;
+      rows = [];
+      slopes = [];
+      modes.hidden = true;
+      state.removeAttribute('data-checked');
       state.textContent = '';
       img.removeAttribute('src');
       layer.replaceChildren();
       review.hidden = get('[data-remove]').hidden = true;
     }
-    function render(auto = false) {
+    function updateStatus() {
+      verify.hidden = !needsReview() || rows.length<2;
+      verify.textContent = 'Confirmer les '+rows.length+' tablettes';
+      state.toggleAttribute('data-checked', reference || verified);
+      if (reference) state.textContent = 'Repère visuel uniquement · Aucun calcul de tablettes';
+      else if (rows.length<2) state.textContent = 'Détection insuffisante · Accroches ou présentoir : photo repère';
+      else if (verified) state.textContent = rows.length+' tablettes confirmées';
+      else if (needsReview()) state.textContent = rows.length+' lignes possibles · Vérifiez les niveaux manquants et les accroches.';
+      else state.textContent = rows.length+' tablettes · À vérifier';
+      changed();
+    }
+    function render() {
+      verified = false;
+      modes.hidden = false;
+      get('[data-rails]').setAttribute('aria-pressed', String(!reference));
+      get('[data-reference]').setAttribute('aria-pressed', String(reference));
+      layer.hidden = get('[data-tools]').hidden = reference;
       layer.replaceChildren();
       rows.forEach((y,i)=>{
-        const item = line(layer,i,y);
+        const item = line(layer,i,y,slopes[i]);
         const handle = item.firstChild;
         handle.tabIndex = 0;
         handle.setAttribute('role','slider');
@@ -85,7 +110,8 @@
           if (i+1<rows.length) bounds(i+1);
           item.style.top = rows[i]/10+'%';
           handle.setAttribute('aria-valuenow',1000-rows[i]);
-          changed();
+          verified = false;
+          updateStatus();
         }
         handle.onkeydown = e=>{
           if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
@@ -105,26 +131,41 @@
         remove.title = 'Retirer la ligne T'+(i+1);
         remove.setAttribute('aria-label',remove.title);
         remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/static/vendor/controls.svg#x"/></svg>';
-        remove.onclick = ()=>{ rows.splice(i,1); render(); };
+        remove.onclick = ()=>{ rows.splice(i,1); slopes.splice(i,1); render(); };
         item.append(remove);
       });
-      state.textContent = rows.length < 2 ? 'Tablettes à repérer · 2 minimum' :
-        rows.length+' tablettes'+(auto?' détectées · À vérifier':' · Repères ajustés');
       plus.disabled = rows.length>=20;
-      changed();
+      updateStatus();
     }
     function detect() {
-      rows = [...original];
-      render(true);
+      rows = [...original.rows];
+      slopes = [...original.slopes];
+      render();
     }
+    get('[data-rails]').onclick = ()=>{ if (reference) {reference=false; render();} };
+    get('[data-reference]').onclick = ()=>{ if (!reference) {reference=true; render();} };
+    verify.onclick = ()=>{ verified=true; updateStatus(); };
+    function insert(height) {
+      if (reference || rows.length>=20 || root.closest('fieldset')?.disabled) return;
+      const y = Math.max(10,Math.min(1000,Math.round(height)));
+      if (rows.some(v=>Math.abs(v-y)<10)) return;
+      const index = rows.filter(v=>v<y).length;
+      rows.splice(index,0,y);
+      slopes.splice(index,0,0);
+      render();
+    }
+    layer.onclick = e=>{
+      if (e.target!==layer) return;
+      const box = layer.getBoundingClientRect();
+      insert(1000*(e.clientY-box.top)/box.height);
+    };
     plus.onclick = ()=>{
       const bounds = [0,...rows,1000];
       let gap = 0;
       for (let i=1;i<bounds.length-1;i++) {
         if (bounds[i+1]-bounds[i] > bounds[gap+1]-bounds[gap]) gap=i;
       }
-      rows.splice(gap,0, Math.round((bounds[gap]+bounds[gap+1])/2));
-      render();
+      insert((bounds[gap]+bounds[gap+1])/2);
     };
     get('[data-again]').onclick = detect;
     get('[data-remove]').onclick = ()=>{ clear(); changed(); };
@@ -145,7 +186,7 @@
         current = result;
         img.src = result.jpeg;
         review.hidden = get('[data-remove]').hidden = false;
-        original = vision.rails(result.frame);
+        original = vision.detect(result.frame);
         busy = false;
         detect();
       } catch (error) {
@@ -155,7 +196,9 @@
         changed();
       }
     };
-    return {clear, busy:()=>busy, image:()=>current?.jpeg, markers:()=>[...rows],
+    return {clear, busy:()=>busy, image:()=>current?.jpeg, needsReview, reference:()=>reference,
+      geometry:()=>reference ? {reference:true} : {markers:[...rows],slopes:[...slopes]},
+      focus:()=> (verify.hidden ? modes : verify).scrollIntoView({block:'center'}),
       signatures:()=>vision.signatures(current.frame,rows)};
   }
 
@@ -174,12 +217,16 @@
     diff.textContent = '';
     save.disabled = true;
     if (!context || !replacement.image()) return;
-    const n = replacement.markers().length;
+    if (replacement.reference()) {
+      save.disabled = false;
+      return;
+    }
+    const n = replacement.geometry().markers.length;
     if (n !== context.sizes.length) {
       diff.textContent = 'Plan : '+context.sizes.length+' tablettes. Photo : '+n+'. Vérifiez les lignes.';
       return;
     }
-    save.disabled = n<2;
+    save.disabled = replacement.needsReview();
     if (context.before) {
       if (context.before.length!==n) {
         diff.textContent = 'Comparaison impossible : le nombre de tablettes a changé.';
@@ -227,21 +274,25 @@
         image.src = data.photo;
         await image.decode();
         if (id!==generation) return;
-        context.before = vision.signatures(pixels(image),data.markers);
+        if (!data.reference) context.before = vision.signatures(pixels(image),data.markers);
         get('[data-date]').textContent = 'Photo du '+new Date(data.version).toLocaleDateString('fr-CA');
         original.hidden = false;
         const layer = original.querySelector('.shelf-lines');
-        data.markers.forEach((y,i)=>line(layer,i,y));
+        data.markers.forEach((y,i)=>line(layer,i,y,data.slopes[i]));
         if (shelf && !data.placement_current) {
           message.textContent = 'Emplacement modifié. Actualisez la recherche.';
         } else if (data.stale) {
           message.textContent = 'Plan modifié depuis la photo. Emplacement à vérifier.';
+        } else if (data.reference) {
+          message.textContent = 'Photo repère · Position non estimée';
         } else if (shelf && data.sizes[shelf-1]>=position && !dirtyLayoutAisles.has(aisle)) {
           const area = document.createElement('div');
           area.className = 'photo-position';
-          const top = data.markers[shelf-2] || 0;
+          const offset = ((position-0.5)/data.sizes[shelf-1]-0.5)*1000*image.naturalWidth/image.naturalHeight;
+          const edge = i=>i<0 ? 0 : Math.min(1000,Math.max(0,data.markers[i]+offset*data.slopes[i]));
+          const top = edge(shelf-2);
           area.style.top = top/10+'%';
-          area.style.height = (data.markers[shelf-1]-top)/10+'%';
+          area.style.height = Math.max(0,edge(shelf-1)-top)/10+'%';
           area.style.left = ((position-1)*100/data.sizes[shelf-1])+'%';
           area.style.width = 100/data.sizes[shelf-1]+'%';
           layer.append(area);
@@ -261,7 +312,7 @@
     if (method==='DELETE' && !confirm('Supprimer la photo de cette section ?')) return;
     field.disabled = true;
     try {
-      const body = method==='POST' ? {key,version,markers:replacement.markers(),photo:replacement.image()} : {key,version};
+      const body = method==='POST' ? {key,version,...replacement.geometry(),photo:replacement.image()} : {key,version};
       const {res,data} = await apiFetch(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       if (generation!==id) return;
       if (!res.ok) throw new Error(data.error || 'Modification non confirmée.');

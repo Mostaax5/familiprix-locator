@@ -174,6 +174,8 @@
       text('div', sizes.length + ' tablettes · ' + total + ' positions · ' + data.products.length + ' produits'));
     if (request.markers) {
       summary.append(text('div','Photo et PDF : ' + sizes.length + ' tablettes. La photo sera enregistrée avec la section.'));
+    } else if (request.reference) {
+      summary.append(text('div','Photo repère · Les niveaux proviennent uniquement du PDF et des codes scannés.'));
     }
     if (data.previous.length && data.previous.join() !== sizes.join()) {
       summary.append(text('div','Section vide · Positions actuelles par tablette : ' + data.previous.join(', ') +
@@ -212,8 +214,11 @@
     if (!request.scans.every(Boolean)) return status('Complétez les repères.', 'warning');
     if (photo.busy()) return status('Analyse de la photo en cours…');
     if (photo.image()) {
-      if (photo.markers().length < 2) return status('Vérifiez les lignes de la photo ou retirez-la.', 'warning');
-      request.markers = photo.markers();
+      if (photo.needsReview()) {
+        photo.focus();
+        return status('Confirmez les tablettes ou choisissez « Photo repère ».', 'warning');
+      }
+      Object.assign(request,photo.geometry());
     }
     if (dirtyLayoutAisles.has(request.aisle)) return status('Attendez la sauvegarde du plan.', 'warning');
     status('Recherche dans les planogrammes…');
