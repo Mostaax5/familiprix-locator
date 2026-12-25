@@ -395,6 +395,7 @@ def _sensitive_rate_error():
         return None
     limits = {
         "/api/import/planogram-parse": (8, 3600),
+        "/api/import/planogram-library": (500, 3600),
         "/api/import/planogram-catalog": (4, 3600),
         "/api/gist/restore": (4, 3600),
         "/api/reset": (6, 3600),

@@ -154,7 +154,8 @@ def test_employee_can_edit_but_cannot_administer_or_impersonate(store):
     token = data['csrf_token']
     assert mutate(client, '/api/test/write', {}, token).json['username'] == 'employee'
     assert client.get('/api/admin/employees', base_url='https://localhost').status_code == 403
-    for path in ['/api/import', '/api/import/planogram-parse', '/api/gist/restore', '/api/reset']:
+    for path in ['/api/import', '/api/import/planogram-parse', '/api/import/planogram-library',
+                 '/api/gist/restore', '/api/reset']:
         assert mutate(client, path, {}, token).status_code == 403
     assert mutate(client, '/api/auth/profile', {'username':'owner'}, token).status_code == 403
     assert mutate(client, '/api/test/write', {}, 'wrong').status_code == 403

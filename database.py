@@ -318,6 +318,8 @@ def init_db():
         db.commit()
         from jobs import ensure_schema
         ensure_schema(db)
+        from domain import section_setup
+        section_setup.ensure_schema(db)
         db.execute("CREATE TABLE IF NOT EXISTS scan_package_photos (gtin TEXT PRIMARY KEY, jpeg BYTEA NOT NULL)")
         db.commit()
         if db.backend == "postgres":

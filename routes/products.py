@@ -7306,8 +7306,95 @@ def bulk_import_products():
     username, error = require_editor()
     if error:
         return error
+    return _apply_planogram_import(request.get_json() or {}, username)
 
-    data           = request.get_json() or {}
+
+@products_bp.get("/api/planograms/library")
+def library_size():
+    row = get_db().execute("SELECT COUNT(*) AS total FROM planogram_library").fetchone()
+    return jsonify(total=row["total"])
+
+
+@products_bp.post("/api/planograms/section")
+def setup_section():
+    from domain.section_setup import find_section
+    from domain.layout import valid_aisle_name, normalize_layout_config, MAX_LAYOUT_SECTIONS
+    from routes.layout import get_layout_row, _lock_layout_rows, _StaleStructureError
+
+    username, error = require_editor()
+    if error:
+        return error
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Demande invalide."), 400
+    aisle = str(data.get("aisle") or "").strip()
+    side, number = data.get("side"), data.get("section")
+    if (not valid_aisle_name(aisle) or side not in ("Gauche", "Droite")
+            or type(number) is not int or not 1 <= number <= MAX_LAYOUT_SECTIONS):
+        return jsonify(error="Vérifiez l’allée, le côté et la section."), 400
+    db = get_db()
+    try:
+        match = find_section(db, data.get("scans"))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    if match["state"] != "matched":
+        if data.get("confirm"):
+            return jsonify(error=match["message"]), 409
+        return jsonify(match)
+
+    row = get_layout_row(db, aisle)
+    config = normalize_layout_config(row["config_json"], row["max_section"],
+        row["max_shelf"], row["max_position"]) if row else normalize_layout_config({}, 0, 0, 0)
+    sections = config["sides"][side]["sections"]
+    while len(sections) < number:
+        sections.append({"shelves": [], "labels": []})
+    target = sections[number-1]
+    previous = target["shelves"]
+    next_sizes = match["positions"]
+    if any(target["labels"][len(next_sizes):]):
+        return jsonify(error="Des tablettes nommées seraient supprimées. Vérifiez le plan."), 409
+    stamp = [aisle, side, number, match["source"], match["first"], match["last"],
+             data["scans"], row["modified_at"] if row else None, previous]
+    preview = hashlib.sha256(json.dumps(stamp).encode()).hexdigest()
+    confirm = data.get("confirm") is True
+    if confirm:
+        if data.get("preview") != preview:
+            return jsonify(error="Le plan ou les repères ont changé. Recalculez l’aperçu."), 409
+        try:
+            if row:
+                _lock_layout_rows(db, [row])
+            else:
+                db.execute("""INSERT INTO aisle_layouts
+                    (aisle, sort_order, max_section, max_shelf, max_position,
+                     config_json, enabled, modified_by, modified_at)
+                    SELECT ?,COALESCE(MAX(sort_order),0)+1,'0','0','0','{}',1,?,?
+                    FROM aisle_layouts""", (aisle, username, utc_now_iso()))
+        except (_StaleStructureError, DatabaseIntegrityError):
+            db.rollback()
+            return jsonify(error="L’allée a changé. Recalculez l’aperçu."), 409
+    if db.execute("SELECT 1 FROM products WHERE aisle=? AND side=? AND section=? LIMIT 1",
+                  (aisle, side, str(number))).fetchone():
+        db.rollback()
+        return jsonify(error="Cette section contient déjà des produits. Aucun remplacement automatique."), 409
+    if not confirm:
+        return jsonify(**match, preview=preview, previous=previous)
+
+    target["shelves"] = next_sizes
+    target["labels"] = (target["labels"] + [""] * len(next_sizes))[:len(next_sizes)]
+    db.execute("UPDATE aisle_layouts SET config_json=? WHERE aisle=?", (json.dumps(config), aisle))
+    # Keep the layout, products and history in the existing single transaction.
+    # The client supplies only the scans and destination, never the PDF rows.
+    result = _apply_planogram_import({
+        "aisle": aisle, "side": side, "start_section": number,
+        "tablette_start": match["first"], "tablette_end": match["last"],
+        "products": match["products"], "plano": match["plano"],
+    }, username, initializing=True)
+    if isinstance(result, tuple):
+        db.rollback()
+    return result
+
+
+def _apply_planogram_import(data, username, initializing=False):
     aisle          = str(data.get("aisle", "")).strip()
     side           = str(data.get("side", "Droite")).strip()
     try:
@@ -7457,6 +7544,9 @@ def bulk_import_products():
         section_direction=section_direction,
     )
     overflow_products = max(0, len(lines) - len(placements))
+    if initializing and (len(placements) != len(products) or not placements or
+                         any(s != start_section for s, _, _, _ in placements)):
+        return jsonify(error="Le planogramme dépasse la section choisie."), 409
     destination_slots = [
         (str(section), str(shelf), str(position))
         for section, shelf, position, _line in placements
@@ -7482,6 +7572,8 @@ def bulk_import_products():
             "SELECT * FROM products WHERE aisle=? AND side=?", (aisle, side)
         ).fetchall()
     ]
+    if initializing and any(str(p["section"]) == str(start_section) for p in existing_rows):
+        return jsonify(error="Cette section vient d’être modifiée. Vérifiez le plan."), 409
     existing_slots = {}
     existing_by_barcode_rows = {}
     for d in existing_rows:
@@ -7706,6 +7798,8 @@ def bulk_import_products():
         for product in final_side_rows
     }
     missing_slots = [slot for slot in destination_slots if slot not in final_by_slot]
+    if initializing and sum(str(p["section"]) == str(start_section) for p in final_side_rows) != len(placements):
+        return jsonify(error="La section a changé pendant la confirmation."), 409
     if replace:
         final_touched_count = sum(
             1 for product in final_side_rows
@@ -7787,6 +7881,7 @@ def bulk_import_products():
     aisle_product_count = int(first_column(aisle_product_count_row) or 0)
     layout_payload = {
         "aisle": aisle,
+        "sort_order": row["sort_order"],
         "max_section": ms,
         "max_shelf": msh,
         "max_position": mp,

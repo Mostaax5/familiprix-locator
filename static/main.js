@@ -202,6 +202,8 @@ document.addEventListener('click', event => {
 });
 
 function showPlanPanel(name) {
+  if (name === 'setup') window.SectionSetup?.open();
+  else window.SectionSetup?.closeCamera();
   document.querySelectorAll('.plan-view').forEach(el => el.hidden = el.id !== 'plan-' + name);
   document.querySelectorAll('.plan-modes button').forEach(el =>
     el.setAttribute('aria-pressed', String(el.dataset.panel === name)));
@@ -228,6 +230,7 @@ function setActiveTabUi(tab) {
 
 // ── Tab switching ─────────────────────────────────────────────────────────────
 async function switchTab(tab) {
+  if (tab !== 'add') window.SectionSetup?.closeCamera();
   // Changes require a server-verified employee session.
   if (LOCKED_TABS.has(tab) && !isUnlocked()) { showLockModal(tab); return; }
   // Stop the camera/decoders when leaving — MUST include quaggaActive: Quagga
@@ -411,6 +414,7 @@ async function resumeAuthenticatedApp(preferredTab=null) {
 }
 
 function resetAuthenticatedAppState() {
+  window.SectionSetup?.reset();
   window.resetExpirySession?.();
   window.resetScanLookup?.();
   if (document.querySelector('.plan-modes [data-panel="backup"][aria-pressed="true"]')) {

@@ -31,10 +31,21 @@ def enqueue_pdf(job_id, owner, data):
     db = connect_db()
     try:
         now = time.time()
+        if job_id.startswith('library-'):
+            # Serialize the check and enqueue across simultaneous tabs.
+            if db.backend == 'postgres':
+                db.execute('SELECT pg_advisory_xact_lock(hashtext(?))', ('pdf-library:' + owner,))
+            else:
+                db.execute('BEGIN IMMEDIATE')
+            if db.execute("""SELECT 1 FROM background_jobs WHERE owner=? AND id LIKE ?
+                             AND status IN ('queued','running') LIMIT 1""", (owner, 'library-%')).fetchone():
+                db.rollback()
+                return False
         db.execute('''INSERT INTO background_jobs
             (id,owner,status,payload,created_at,available_at) VALUES(?,?,'queued',?,?,?)''',
             (job_id, owner, base64.b64encode(data).decode('ascii'), now, now))
         db.commit()
+        return True
     finally:
         db.close()
 
@@ -81,8 +92,15 @@ def claim():
 def complete(job, result):
     db = connect_db()
     try:
+        indexing = job["id"].startswith("library-") and result.get("success")
         changed = db.execute("UPDATE background_jobs SET status=?,result=?,payload='',lease_until=0 WHERE id=? AND lease_token=? AND status='running'",
-                             ('done' if result.get('success') else 'failed',json.dumps(result,ensure_ascii=False),job['id'],job['lease_token']))
+                             ('done' if result.get('success') else 'failed','' if indexing else json.dumps(result,ensure_ascii=False),job['id'],job['lease_token']))
+        if changed.rowcount == 1 and indexing:
+            # Publish the index and finish the leased job in the same transaction.
+            from domain.section_setup import index_planogram
+            summary = index_planogram(db, result["products"], result["plano"])
+            db.execute("UPDATE background_jobs SET result=?,status=? WHERE id=?",
+                       (json.dumps(summary), 'done' if summary['success'] else 'failed', job['id']))
         db.commit()
         return changed.rowcount == 1
     finally:

@@ -343,12 +343,69 @@
   <h2>Plan du magasin</h2>
   <div class="plan-modes" role="group" aria-label="Outils du plan">
     <button aria-pressed="true" data-panel="aisles" onclick="showPlanPanel('aisles')">{{ icon('map') }} Allées</button>
+    <button aria-pressed="false" data-panel="setup" onclick="showPlanPanel('setup')">{{ icon('scan-barcode') }} Initialiser</button>
     <button aria-pressed="false" data-panel="import" onclick="showPlanPanel('import')">{{ icon('file-up') }} Planogrammes</button>
     <button aria-pressed="false" data-panel="route" onclick="showPlanPanel('route')">{{ icon('scan-barcode') }} Parcours</button>
     <button aria-pressed="false" data-panel="catalog" onclick="showPlanPanel('catalog')">{{ icon('package') }} Catalogue</button>
     <button data-owner-only aria-pressed="false" data-panel="backup" onclick="showPlanPanel('backup')">{{ icon('layers') }} Sauvegardes</button>
   </div>
   <div id="addMsg" role="status"></div>
+  <div id="plan-setup" class="plan-view" hidden>
+    <div class="setup-library">
+      <div><strong>Bibliothèque de planogrammes</strong>
+        <div class="small" id="setup-count"></div>
+      </div>
+      <input hidden type="file" id="setup-files" accept=".pdf,application/pdf" multiple>
+      <button data-owner-only class="btn btn-outline btn-inline" id="setup-upload" type="button">{{ icon('file-up') }} Ajouter des PDF</button>
+    </div>
+    <div id="setup-progress" role="status"></div>
+    <div id="setup-errors"></div>
+    <div class="section-title">Nouvelle section</div>
+    <fieldset id="setup-inputs">
+      <div class="setup-destination">
+        <label>Allée<input id="setup-aisle" maxlength="40" list="setup-aisles" placeholder="Nº ou nom" autocomplete="off"></label>
+        <datalist id="setup-aisles"></datalist>
+        <label>Côté<select id="setup-side"><option value="Gauche">Côté A</option><option value="Droite">Côté B</option></select></label>
+        <label>Section<input id="setup-section" type="number" inputmode="numeric" min="1" max="200" value="1"></label>
+      </div>
+      <div id="setup-anchors"></div>
+      <template id="setup-anchor">
+        <div class="setup-anchor">
+          <label><span></span><input inputmode="numeric" maxlength="20" placeholder="UPC ou GTIN" autocomplete="off"></label>
+          <button type="button" class="btn btn-outline btn-inline">{{ icon('camera') }} Scanner</button>
+          <button type="button" class="tool-icon" title="Retirer le repère" aria-label="Retirer le repère">{{ icon('x') }}</button>
+        </div>
+      </template>
+      <div class="setup-actions">
+        <button id="setup-more" type="button" class="back-link">{{ icon('plus') }} Autre produit</button>
+        <button id="setup-preview" type="button" class="btn btn-inline">Vérifier la section</button>
+      </div>
+    </fieldset>
+    <div id="setup-status" role="status"></div>
+    <div id="setup-result" hidden>
+      <div id="setup-summary"></div>
+      <div id="setup-shelves"></div>
+      <button class="btn" id="setup-confirm" type="button">Confirmer cette section</button>
+    </div>
+    <div id="setup-receipt" hidden>
+      <button id="setup-view" type="button" class="btn btn-outline btn-inline">Voir dans le plan</button>
+      <button id="setup-next" type="button" class="btn btn-inline">Section suivante</button>
+    </div>
+    <dialog id="setup-camera" aria-labelledby="setup-camera-title">
+      <div class="setup-actions">
+        <strong id="setup-camera-title"></strong>
+        <button type="button" id="setup-close" class="tool-icon" aria-label="Fermer">{{ icon('x') }}</button>
+      </div>
+      <div class="setup-frame"><video playsinline muted></video></div>
+      <div class="setup-actions">
+        {% for factor in (1, 1.5, 2, 3, 4) %}
+        <button class="tool-icon" type="button" data-factor="{{ factor }}">{{ factor|string|replace('.', ',') }}×</button>
+        {% endfor %}
+        <button type="button" class="tool-icon" id="setup-light" hidden title="Lampe" aria-label="Lampe">{{ icon('flashlight') }}</button>
+      </div>
+      <div id="setup-camera-status" role="status"></div>
+    </dialog>
+  </div>
   <div id="plan-route" class="plan-view" hidden>
   <div class="card">
     <div class="section-title">Point de départ du scan</div>
@@ -732,6 +789,7 @@
 <script src="/static/scan-ui.js{{ asset_q }}"></script>
 <script src="/static/expiry-ui.js{{ asset_q }}"></script>
 <script src="/static/layout-ui.js{{ asset_q }}"></script>
+<script src="/static/section-setup.js{{ asset_q }}"></script>
 <script src="/static/main.js{{ asset_q }}"></script>
 
 </body>

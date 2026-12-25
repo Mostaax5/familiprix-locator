@@ -822,6 +822,7 @@ def _parse_planogram_file(pdf_path):
     return products, metadata, "pdfplumber-fallback"
 
 
+@import_export_bp.post("/api/import/planogram-library")
 @import_export_bp.route("/api/import/planogram-parse", methods=["POST"])
 def parse_planogram_pdf():
     """Accept the PDF, store it, launch the background parse, return a job id
@@ -847,6 +848,8 @@ def parse_planogram_pdf():
         return jsonify({"success": False, "error": "Le fichier doit etre un PDF."}), 400
 
     job_id = uuid.uuid4().hex
+    if request.path == "/api/import/planogram-library":
+        job_id = "library-" + job_id
     json_path, pdf_path = _job_paths(job_id)
     os.makedirs(_JOBS_DIR, exist_ok=True)
     try:
@@ -880,7 +883,8 @@ def parse_planogram_pdf():
     from jobs import enqueue_pdf
     try:
         with open(pdf_path, "rb") as uploaded:
-            enqueue_pdf(job_id, str(getattr(g, "auth_session_hash", "")), uploaded.read())
+            if not enqueue_pdf(job_id, str(getattr(g, "auth_session_hash", "")), uploaded.read()):
+                return jsonify(success=False, error="Une analyse est déjà en cours. Réessayez après sa fin."), 409
     finally:
         os.remove(pdf_path)
     return jsonify({"success": True, "job": job_id})
@@ -888,7 +892,7 @@ def parse_planogram_pdf():
 
 @import_export_bp.route("/api/import/planogram-parse/status/<job_id>", methods=["GET"])
 def parse_planogram_status(job_id):
-    if not re.fullmatch(r"[0-9a-f]{32}", str(job_id or "")):
+    if not re.fullmatch(r"(?:library-)?[0-9a-f]{32}", str(job_id or "")):
         return jsonify({"success": False, "error": "Job invalide."}), 400
     from jobs import status as job_status
     job = job_status(job_id)
