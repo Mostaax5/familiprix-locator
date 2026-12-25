@@ -370,6 +370,10 @@
       </div>
       {% from '_shelf_photo.html' import shelf_photo_editor with context %}
       {{ shelf_photo_editor() }}
+      <div class="photo-modes" id="setup-source" role="group" aria-label="Produits de la section" hidden>
+        <button type="button" id="setup-pdf" aria-pressed="true">Avec PDF</button>
+        <button type="button" id="setup-empty" aria-pressed="false">Sans PDF</button>
+      </div>
       <div id="setup-anchors"></div>
       <template id="setup-anchor">
         <div class="setup-anchor">
@@ -759,8 +763,14 @@
     <div data-original hidden>
       <div class="small" data-date></div>
       <div class="shelf-image"><img alt="Photo enregistrée de la section"><div class="shelf-lines"></div></div>
+      <div class="zone-target" hidden>
+        <select aria-label="Zone de destination" data-destination></select>
+        <select aria-label="Position de destination" data-slot></select>
+        <button type="button" class="back-link" data-scan-zone>{{ icon('scan-barcode') }} Scanner ici</button>
+      </div>
     </div>
     <fieldset hidden>
+      <button type="button" class="back-link" data-edit hidden>{{ icon('layers') }} Modifier les repères</button>
       {{ shelf_photo_editor() }}
       <p data-differences></p>
       <div class="photo-actions">
@@ -814,6 +824,7 @@
 <script src="/static/expiry-ui.js{{ asset_q }}"></script>
 <script src="/static/layout-ui.js{{ asset_q }}"></script>
 <script src="/static/shelf-vision.js{{ asset_q }}"></script>
+<script src="/static/section-zones.js{{ asset_q }}"></script>
 <script src="/static/section-photos.js{{ asset_q }}"></script>
 <script src="/static/section-setup.js{{ asset_q }}"></script>
 <script src="/static/main.js{{ asset_q }}"></script>

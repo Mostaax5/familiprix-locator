@@ -147,11 +147,11 @@ function rayonLabel() {
 
 // Open the Scan tab pre-aimed at an exact slot — works for côté sections,
 // accroches, façades and présentoirs. Position auto-starts at the next free spot.
-function startScanAt(aisle, side, section, shelf) {
+function startScanAt(aisle, side, section, shelf, position='') {
   if (typeof requireEditorSession === 'function' && !requireEditorSession('scanner')) return;
   if (typeof switchTab === 'function') switchTab('scan');
   const pos = document.getElementById('rayonStartPos');
-  if (pos) pos.value = '';
+  if (pos) pos.value = String(position);
   const aEl = document.getElementById('rayonAisle'); if (aEl) aEl.value = String(aisle);
   updateRayonSideOptions();   // rebuild côté/façade/présentoir options for this allée
   const sEl  = document.getElementById('rayonSide');    if (sEl)  sEl.value  = String(side);

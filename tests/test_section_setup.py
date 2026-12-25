@@ -270,3 +270,105 @@ def test_reference_photo_does_not_choose_or_override_a_pdf(client):
     assert client.post(PHOTO,json=dict(key=record['key'],version=record['version'],
                                        photo=photo(),reference=True)).status_code==200
     assert client.get(PHOTO).json['reference']
+
+
+def zones():
+    return [
+        dict(kind='hooks', points=[[200,180],[600,200]], name='Coton'),
+        dict(kind='tray', box=[100,300,540,600], positions=5, name='Yeux'),
+        dict(kind='shelf', box=[70,700,950,950], positions=3,slope=-0.15),
+    ]
+
+
+def test_mixed_setup_and_edit_saved_photo(client):
+    seed(rows())
+    layout = zones()
+    layout[1]['positions'] = 0
+    req = dict(REQUEST,zones=layout)
+    preview = client.post(URL,json=req).json
+    assert preview['positions']==[2,5,3] and preview['zones'][1]['positions']==5
+    commit = dict(req,confirm=True,preview=preview['preview'],photo=photo())
+    assert client.post(URL,json=dict(commit,zones=list(reversed(layout)))).status_code in (400,409)
+    assert client.get(PHOTO).status_code==404
+    layout[0]['points'].reverse()
+    assert client.post(URL,json=commit).status_code==409
+    layout[0]['points'].reverse()
+    result = client.post(URL,json=commit)
+    assert result.status_code==200, result.json
+    section = result.json['layout']['config']['sides']['Gauche']['sections'][1]
+    assert section==dict(shelves=[2,5,3], labels=['Accroches · Coton','Plateau · Yeux','Tablette'])
+    record = client.get(PHOTO).json
+    assert record['zones']==preview['zones'] and not record['stale'] and not record['reference']
+    assert record['zones'][2]['slope']==-.15
+    edit = dict(version=record['version'],key=record['key'],zones=zones(),reuse=True)
+    edit['zones'][0]['points'][1] = [520,270]
+    edit['zones'][1]['name'] = 'Mascara'
+    assert client.post(PHOTO,json=dict(edit,fixture_key='old')).status_code==409
+    change = client.post(PHOTO,json=edit)
+    assert change.status_code==200
+    assert change.json['layout']['config']['sides']['Gauche']['sections'][1]['labels'][1]=='Plateau · Mascara'
+    assert client.post(PHOTO,json=edit).status_code==409
+    after = client.get(PHOTO).json
+    assert not after['stale'] and record['fixture_key'] != after['fixture_key']
+    assert after['photo']==record['photo'] and after['zones'][0]['points'][1]==[520,270]
+    assert client.post(URL,json=req).status_code==409
+
+
+def test_create_empty_zones_no_pdf_then_fill_and_change_fixture(client):
+    req = dict(REQUEST,scans=[],empty=True,zones=zones())
+    preview = client.post(URL,json=req).json
+    assert preview['products']==[] and preview['positions']==[2,5,3]
+    commit = dict(req,confirm=True,preview=preview['preview'],photo=photo())
+    assert client.post(URL,json=dict(commit,photo=None)).status_code==400
+    assert client.get(PHOTO).status_code==404
+    result = client.post(URL,json=commit)
+    assert result.status_code==200, result.json
+    assert result.json['imported']==0 and 'products' not in result.json
+    assert client.post(URL,json=commit).status_code==409
+    record = client.get(PHOTO).json
+    db = database.connect_db()
+    assert not db.execute('SELECT * FROM planogram_imports').fetchall()
+    assert not db.execute('SELECT * FROM products').fetchall()
+    db.execute("""INSERT INTO products (barcode,name,aisle,side,section,shelf,position,modified_by,modified_at)
+                  VALUES (?,'Test','3','Gauche','2','1','2','qa','test')""",(TOP,))
+    db.commit()
+    pid = db.execute('SELECT id FROM products').fetchone()['id']
+    target = PHOTO + f'&shelf=1&position=2&product_id={pid}&barcode={TOP}'
+    saved = client.get(target).json
+    assert not saved['stale'] and saved['placement_current'] and saved['key']!=record['key']
+    assert not client.get(target.replace(TOP,MID)).json['placement_current']
+    config = result.json['layout']['config']
+    config['sides']['Gauche']['sections'][1]['shelves'][1] = 8
+    db.execute("UPDATE aisle_layouts SET config_json=?",(json.dumps(config),))
+    db.commit()
+    db.close()
+    assert client.get(target).json['stale']
+
+
+def test_zones_reject_bad_counts_geometry_and_modes(client):
+    seed(rows())
+    layout = zones()
+    req = dict(REQUEST,zones=layout)
+    for bad in [[], 'x', [False], [layout[0]]*61,
+                [dict(layout[0], points=[])], [dict(layout[0],points=[[1,1],[1,1]])],
+                [dict(layout[1], box=[0,1,1100,250])], [dict(layout[1],positions=501)],
+                [dict(layout[1],kind='unknown')], [dict(layout[1],positions=True)],
+                [dict(layout[1],box=[1,1,1,1])], [dict(layout[1],name='a'*49)]]:
+        assert client.post(URL,json=dict(req,zones=bad)).status_code==400
+    for extra in [dict(empty=True),dict(reference=True),dict(markers=[200,500,800]),
+                  dict(empty=True,scans=[],zones=[dict(layout[1],positions=0)])]:
+        assert client.post(URL,json=dict(req,**extra)).status_code==400
+    layout[0]['points'].pop()
+    assert client.post(URL,json=req).status_code==400
+    assert client.post(URL,json=dict(req,zones=layout[1:])).json['state']=='mismatch'
+    assert client.get(PHOTO).status_code==404
+
+
+def test_one_hook_group_can_match_same_pdf_row_only_when_explicit(client):
+    seed([dict(rows()[1],position=1),dict(rows()[3],tablette=7,position=2)])
+    assert client.post(URL,json=REQUEST).json['state']=='none'
+    req = dict(REQUEST,zones=zones()[:1])
+    preview = client.post(URL,json=req).json
+    assert preview['first']==preview['last']==7
+    result = client.post(URL,json=dict(req,confirm=True,preview=preview['preview'],photo=photo()))
+    assert result.status_code==200 and result.json['imported']==2

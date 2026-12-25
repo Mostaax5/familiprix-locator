@@ -6,6 +6,7 @@
   const anchors = () => [...$('anchors').querySelectorAll('input')];
   let revision = 0, session = 0, readerId = 0, stop, proposal, receipt, uploading = false;
   const photo = window.SectionPhotos.editor($('inputs').querySelector('.shelf-capture'), invalidate);
+  let empty = false;
 
   function text(tag, value) {
     const node = document.createElement(tag);
@@ -17,6 +18,22 @@
     $('status').className = type;
   }
   function invalidate() {
+    const zones = photo.zoning();
+    if (!zones) empty = false;
+    $('source').hidden = !zones;
+    $('empty').setAttribute('aria-pressed',String(empty));
+    $('pdf').setAttribute('aria-pressed',String(!empty));
+    $('anchors').hidden = empty;
+    $('more').hidden = empty || anchors().length>=10;
+    if (anchors().length>=2) {
+      const titles = zones ? ['Produit de la première zone','Produit de la dernière zone']
+        : ['Produit de la tablette du haut','Produit de la tablette du bas'];
+      titles.forEach((title,i)=>{
+        const row = $('anchors').children[i];
+        row.querySelector('span').textContent = title;
+        row.querySelector('button').setAttribute('aria-label','Scanner : '+title);
+      });
+    }
     revision++;
     proposal = receipt = null;
     $('receipt').hidden = $('result').hidden = $('correct').hidden = true;
@@ -154,14 +171,14 @@
     if (extra) input.focus();
   }
   function clearAnchors() {
-    invalidate();
     photo.clear();
     $('anchors').replaceChildren();
     anchor('Produit de la tablette du haut');
     anchor('Produit de la tablette du bas');
+    invalidate();
   }
   function showMatch(data, request) {
-    const meta = data.plano;
+    const meta = data.plano || {};
     const name = [meta.name, meta.number && 'Nº ' + meta.number, meta.version && 'v' + meta.version]
       .filter(Boolean).join(' · ') || 'Planogramme ' + data.source.slice(0,8);
     const sizes = data.positions;
@@ -170,8 +187,8 @@
     for (const p of data.products) rows[p.tablette-data.first].push(p);
     const summary = $('summary');
     summary.append(text('strong', 'Allée ' + request.aisle + ' · ' + sideDisplayLabel(request.side) + ' · Section ' + request.section),
-      text('div', name + ' · PDF T' + data.first + ' à T' + data.last),
-      text('div', sizes.length + ' tablettes · ' + total + ' positions · ' + data.products.length + ' produits'));
+      text('div', request.empty ? 'Sans PDF · Section vide' : name + ' · PDF T' + data.first + ' à T' + data.last),
+      text('div', sizes.length + (request.zones ? ' zones' : ' tablettes') + ' · ' + total + ' positions · ' + data.products.length + ' produits'));
     if (request.markers) {
       summary.append(text('div','Photo et PDF : ' + sizes.length + ' tablettes. La photo sera enregistrée avec la section.'));
     } else if (request.reference) {
@@ -182,8 +199,14 @@
         '. Nouvelles positions : ' + sizes.join(', ') + '.'));
     }
     rows.forEach((products,i) => {
+      const zone = data.zones?.[i];
+      const title = zone ? window.SectionZones.label(zone,i) + (request.empty ? '' : ' · PDF T'+(data.first+i)) : 'T'+(i+1);
+      if (request.empty) {
+        $('shelves').append(text('p',title+' · '+window.SectionZones.positionText(sizes[i])));
+        return;
+      }
       const detail = document.createElement('details');
-      const header = text('summary','T' + (i+1) + ' · ' + sizes[i] + (sizes[i] === 1 ? ' position' : ' positions') +
+      const header = text('summary',title + ' · ' + sizes[i] + (sizes[i] === 1 ? ' position' : ' positions') +
         ' · ' + products.length + (products.length === 1 ? ' produit' : ' produits'));
       header.append(text('small', products[0].name + (products.length > 1 ? ' → ' + products.at(-1).name : '')));
       detail.append(header);
@@ -194,6 +217,7 @@
       }
       $('shelves').append(detail);
     });
+    $('confirm').textContent = request.empty ? 'Créer la section vide' : 'Confirmer cette section';
     $('result').hidden = false;
     proposal = {...request, preview:data.preview};
     $('result').scrollIntoView({block:'start'});
@@ -206,7 +230,7 @@
     invalidate();
     const id = revision;
     const request = {aisle:$('aisle').value.trim(), side:$('side').value, section:Number($('section').value),
-      scans:anchors().map(a => a.value.replace(/[\s-]/g,''))};
+      empty, scans:empty ? [] : anchors().map(a => a.value.replace(/[\s-]/g,''))};
     if (!request.aisle) {
       $('aisle').focus();
       return status('Indiquez le nom ou le numéro de l’allée.', 'warning');
@@ -214,14 +238,22 @@
     if (!request.scans.every(Boolean)) return status('Complétez les repères.', 'warning');
     if (photo.busy()) return status('Analyse de la photo en cours…');
     if (photo.image()) {
+      if (photo.zoning() && photo.needsReview()) {
+        photo.focus();
+        return status('Terminez la zone ou corrigez les positions.', 'warning');
+      }
       if (photo.needsReview()) {
         photo.focus();
         return status('Confirmez les tablettes ou choisissez « Photo repère ».', 'warning');
       }
       Object.assign(request,photo.geometry());
+      if (empty && request.zones.some(z=>!z.positions)) {
+        const missing = request.zones.findIndex(z=>!z.positions);
+        return status('Zone '+(missing+1)+' : indiquez le nombre de positions sans PDF.', 'warning');
+      }
     }
     if (dirtyLayoutAisles.has(request.aisle)) return status('Attendez la sauvegarde du plan.', 'warning');
-    status('Recherche dans les planogrammes…');
+    status(empty ? 'Vérification de la section…' : 'Recherche dans les planogrammes…');
     try {
       const data = await submit(request);
       if (revision !== id) return;
@@ -254,12 +286,12 @@
       applyPlanogramImportResult(aisle,side,data);
       clearAnchors();
       receipt = request;
-      status('Section ' + section + ' enregistrée · ' + data.imported + ' produits placés.', 'saved');
+      status('Section ' + section + ' enregistrée · ' + (request.empty ? 'Prête pour le scan.' : data.imported + ' produits placés.'), 'saved');
       $('receipt').hidden = false;
       $('next').hidden = section >= 200;
       $('receipt').scrollIntoView({block:'nearest'});
       refreshPlanUi();
-      void loadPlanogramHistory(true);
+      if (!request.empty) void loadPlanogramHistory(true);
     } catch (e) {
       if (session === id) {
         invalidate();
@@ -282,6 +314,8 @@
     $('section').value = '1';
   }
   $('inputs').oninput = invalidate;
+  $('pdf').onclick = ()=>{empty=false; invalidate();};
+  $('empty').onclick = ()=>{empty=true; invalidate();};
   $('upload').onclick = () => $('files').click();
   $('files').onchange = () => {
     const files = Array.from($('files').files);

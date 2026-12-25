@@ -392,6 +392,35 @@ def _configs_response(configs):
     return {str(aisle): config for aisle, config in configs.items()}
 
 
+def _relocate_photos(db, sides, destination, now):
+    # Stage only keys, not the JPEGs. The same transaction renumbers the
+    # products and sections, so an interrupted swap cannot detach a photo.
+    changes = []
+    for aisle, side in set(sides):
+        rows = db.execute("SELECT section FROM section_photos WHERE aisle=? AND side=?",
+                          (aisle, side)).fetchall()
+        for row in rows:
+            source = (aisle, side, row["section"])
+            target = destination(*source)
+            if target == source:
+                continue
+            if target is None:
+                db.execute("DELETE FROM section_photos WHERE aisle=? AND side=? AND section=?", source)
+                continue
+            temp = "move-" + row["section"]
+            db.execute("UPDATE section_photos SET section=? WHERE aisle=? AND side=? AND section=?",
+                       (temp, *source))
+            changes.append((*target, now, aisle, side, temp))
+    if changes:
+        db.executemany("""UPDATE section_photos SET aisle=?,side=?,section=?,updated=?
+                          WHERE aisle=? AND side=? AND section=?""", changes)
+
+
+def _invalidate_photo(db, aisle, side, section, now):
+    db.execute("""UPDATE section_photos SET layout_key='stale',updated=?
+                  WHERE aisle=? AND side=? AND section=?""", (now,aisle,side,str(section)))
+
+
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
 @layout_bp.route("/api/layout/aisles", methods=["GET"])
@@ -967,6 +996,10 @@ def move_layout_section():
         product_updates = _apply_structure_product_locations(
             db, rows, section_location, username, now
         )
+        def photo_destination(aisle, side, section):
+            new = section_location(dict(aisle=aisle,side=side,section=section,shelf="",position=""))
+            return new["aisle"], new["side"], new["section"]
+        _relocate_photos(db, [(source_aisle,source_side),(target_aisle,target_side)], photo_destination, now)
         configs = {source_aisle: source_config, target_aisle: target_config}
         for aisle_key, config in configs.items():
             _persist_aisle_config(db, aisle_key, config, username, now)
@@ -1111,6 +1144,10 @@ def move_layout_shelf():
         product_updates = _apply_structure_product_locations(
             db, rows, shelf_location, username, now
         )
+        if not same_container or source_index != final_index:
+            _invalidate_photo(db, source_aisle, source_side, source_section_index+1, now)
+            if not same_container:
+                _invalidate_photo(db, target_aisle, target_side, target_section_index+1, now)
         configs = {source_aisle: source_config, target_aisle: target_config}
         for aisle_key, config in configs.items():
             _persist_aisle_config(db, aisle_key, config, username, now)
@@ -1163,6 +1200,8 @@ def swap_sections(aisle):
     db.execute("UPDATE products SET section='__sw__', modified_by=?, modified_at=? WHERE aisle=? AND side=? AND section=?", (username, now, aisle, side, sec_a))
     db.execute("UPDATE products SET section=?,       modified_by=?, modified_at=? WHERE aisle=? AND side=? AND section=?", (sec_a, username, now, aisle, side, sec_b))
     db.execute("UPDATE products SET section=?,       modified_by=?, modified_at=? WHERE aisle=? AND side=? AND section=?", (sec_b, username, now, aisle, side, "__sw__"))
+    swap = {sec_a:sec_b, sec_b:sec_a}
+    _relocate_photos(db, [(aisle,side)], lambda a,s,n: (a,s,swap.get(n,n)), now)
     db.commit()
     return jsonify({"success": True})
 
@@ -1190,6 +1229,7 @@ def swap_shelves(aisle):
     db.execute("UPDATE products SET shelf='__sw__', modified_by=?, modified_at=? WHERE aisle=? AND side=? AND section=? AND shelf=?", (username, now, aisle, side, section, sh_a))
     db.execute("UPDATE products SET shelf=?,        modified_by=?, modified_at=? WHERE aisle=? AND side=? AND section=? AND shelf=?", (sh_a, username, now, aisle, side, section, sh_b))
     db.execute("UPDATE products SET shelf=?,        modified_by=?, modified_at=? WHERE aisle=? AND side=? AND section=? AND shelf=?", (sh_b, username, now, aisle, side, section, "__sw__"))
+    _invalidate_photo(db, aisle, side, section, now)
     db.commit()
     return jsonify({"success": True})
 
@@ -1358,6 +1398,11 @@ def remove_section(aisle):
         return jsonify({"success": False, "error": "Cette section n'existe plus."}), 409
     now = utc_now_iso()
     removed_products = _renumber_after_remove(db, username, now, aisle, side, "section", section)
+    def after_removal(a, s, n):
+        if int(n) == int(section):
+            return None
+        return a, s, str(int(n)-1) if int(n)>int(section) else n
+    _relocate_photos(db, [(aisle,side)], after_removal, now)
     removed_products += remove_products_outside_layout(db, aisle, config, username, now)
     _persist_aisle_config(db, aisle, config, username, now)
     db.commit()
@@ -1394,6 +1439,7 @@ def remove_shelf(aisle):
     removed_products = _renumber_after_remove(
         db, username, now, aisle, side, "shelf", shelf, section=section_scope
     )
+    _invalidate_photo(db, aisle, side, section, now)
     removed_products += remove_products_outside_layout(db, aisle, config, username, now)
     _persist_aisle_config(db, aisle, config, username, now)
     db.commit()

@@ -49,7 +49,7 @@ def index_planogram(db, products, metadata):
     return {"success": True, "duplicate": not added, "count": len(rows)}
 
 
-def find_section(db, scans, shelf_count=None):
+def find_section(db, scans, shelf_count=None, *, zones=False):
     if not isinstance(scans, list) or not 2 <= len(scans) <= 10:
         raise ValueError("Scannez un produit en haut et un en bas de la section.")
     codes = [package(value) for value in scans]
@@ -73,7 +73,7 @@ def find_section(db, scans, shelf_count=None):
         additional = [sorted(shelves[c]) for c in codes[2:]]
         for top in shelves[codes[0]]:
             # A product repeated on many shelves need not generate all pairs.
-            earliest = top + 1
+            earliest = top if zones and shelf_count == 1 else top + 1
             for values in additional:
                 index = bisect_left(values, top)
                 if index == len(values):
@@ -81,7 +81,9 @@ def find_section(db, scans, shelf_count=None):
                     break
                 earliest = max(earliest, values[index])
             start = bisect_left(bottoms, earliest)
-            end = bisect_right(bottoms, top + MAX_SECTION_SPAN - 1)
+            # Explicit zone maps can describe multiple trays side by side.
+            span_limit = max(MAX_SECTION_SPAN, shelf_count) if zones else MAX_SECTION_SPAN
+            end = bisect_right(bottoms, top + span_limit - 1)
             too_tall |= start < len(bottoms) and start >= end
             for bottom in bottoms[start:end]:
                 span = bottom-top+1
@@ -94,6 +96,9 @@ def find_section(db, scans, shelf_count=None):
                 match = digest, top, bottom
     if not match and spans:
         options = " ou ".join(str(n) for n in sorted(spans))
+        if zones:
+            return {"state": "mismatch", "message":
+                    f"Photo : {shelf_count} zones. PDF : {options} niveaux. Vérifiez les zones et les codes."}
         return {"state": "mismatch", "message":
                 f"Photo : {shelf_count} tablettes. PDF : {options}. Vérifiez les lignes et les produits du haut et du bas."}
     if not match and too_tall:

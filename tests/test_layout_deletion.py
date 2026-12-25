@@ -6,6 +6,7 @@ from unittest.mock import patch
 from flask import Flask
 
 from routes.layout import layout_bp
+from domain.section_setup import ensure_schema
 
 
 class LayoutDeletionTests(unittest.TestCase):
@@ -48,6 +49,7 @@ class LayoutDeletionTests(unittest.TestCase):
                 source_product_id INTEGER, target_product_id INTEGER
             )"""
         )
+        ensure_schema(self.db)
         self.config = {
             "sides": {
                 "Gauche": {"sections": [
@@ -564,7 +566,30 @@ class LayoutDeletionTests(unittest.TestCase):
         self.assertEqual(order, [("A2", 1), ("A1", 2)])
         self.assertEqual(after_products, before_products)
 
+    def seed_photos(self):
+        self.db.executemany("""INSERT INTO section_photos
+            (aisle,side,section,jpeg,markers,layout_key,updated)
+            VALUES('A1','Gauche',?,?,'[]','current','old')""", [('1',b'first'),('2',b'second')])
+        self.db.commit()
+
+    def photo_rows(self):
+        return [tuple(row) for row in self.db.execute(
+            "SELECT aisle,section,jpeg FROM section_photos ORDER BY aisle,section")]
+
+    def test_reorder_then_delete_keeps_remaining_photo(self):
+        self.seed_photos()
+        response = self.post("/api/layout/structure/move-section", {
+            "source": {"aisle":"A1", "side":"Gauche", "index":0},
+            "target": {"aisle":"A1", "side":"Gauche", "index":2},
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.photo_rows(), [('A1','1',b'second'),('A1','2',b'first')])
+        response = self.post("/api/layout/aisles/A1/remove-section", {"side":"Gauche", "section":"1"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.photo_rows(), [('A1','1',b'first')])
+
     def test_move_section_between_aisles_keeps_its_tablets_and_products(self):
+        self.seed_photos()
         target_config = self.add_second_aisle()
 
         response = self.post(
@@ -601,8 +626,10 @@ class LayoutDeletionTests(unittest.TestCase):
             (4, "A2", "Gauche", "1", "1"),
         ])
         self.assertEqual({item["id"] for item in result["product_updates"]}, {1, 2, 3})
+        self.assertEqual(self.photo_rows(), [('A1','1',b'second'),('A2','2',b'first')])
 
     def test_move_shelf_reorders_labels_and_products_in_one_transaction(self):
+        self.seed_photos()
         response = self.post(
             "/api/layout/structure/move-shelf",
             {
@@ -627,6 +654,8 @@ class LayoutDeletionTests(unittest.TestCase):
             "shelves": [4, 3], "labels": ["Top", "Bottom"]
         })
         self.assertEqual(rows, [(1, "1", "2"), (2, "1", "1"), (3, "2", "1")])
+        keys = self.db.execute("SELECT layout_key FROM section_photos ORDER BY section")
+        self.assertEqual([r[0] for r in keys], ['stale', 'current'])
 
     def test_move_section_reorders_products_and_shapes_together(self):
         response = self.post(

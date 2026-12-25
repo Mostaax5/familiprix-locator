@@ -205,7 +205,7 @@ def _asset_version():
         "static/catalogue/barcode-worker.js",
         "static/operations.css",
         "templates/shelf_test.html", "templates/_shelf_photo.html", "static/section-setup.js",
-        "static/shelf-vision.js", "static/section-photos.js",
+        "static/shelf-vision.js", "static/section-zones.js", "static/section-photos.js",
         "templates/index.html", "static/style.css", "static/scanner.js",
         "static/api.js", "static/config.js", "static/store.js", "static/lock.js",
         "static/search.js", "static/gist-ui.js", "static/ai-ui.js",

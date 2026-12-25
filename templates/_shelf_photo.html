@@ -9,11 +9,42 @@
   </div>
   <div class="photo-modes" role="group" aria-label="Utilisation de la photo" hidden>
     <button type="button" data-rails aria-pressed="false">Tablettes</button>
+    <button type="button" data-zones aria-pressed="false">Zones</button>
     <button type="button" data-reference aria-pressed="false">Photo repère</button>
+  </div>
+  <div class="zone-tools" hidden>
+    <button type="button" class="back-link" data-use-rails hidden></button>
+    <div class="photo-modes" role="group" aria-label="Type de zone">
+      <button type="button" data-kind="hooks">{{ icon('map-pin') }} Accroches</button>
+      <button type="button" data-kind="shelf">{{ icon('layers') }} Tablette</button>
+      <button type="button" data-kind="tray">{{ icon('package') }} Plateau</button>
+    </div>
+    <div class="zone-select">
+      <select aria-label="Zone active" data-zone></select>
+      <button type="button" class="back-link" data-new>{{ icon('plus') }} Zone</button>
+      <button type="button" class="tool-icon" data-undo title="Annuler la dernière modification" aria-label="Annuler la dernière modification">{{ icon('rotate-cw') }}</button>
+    </div>
   </div>
   <div class="small" role="status" data-state></div>
   <div data-review hidden>
     <div class="shelf-image"><img alt="Section photographiée"><div class="shelf-lines"></div></div>
+    <div class="zone-config" hidden>
+      <div class="zone-fields">
+        <label>Nom de la zone<input type="text" maxlength="48" data-name placeholder="Facultatif"></label>
+        <label>Positions<input type="number" min="1" max="500" step="1" inputmode="numeric" data-count placeholder="Auto"></label>
+      </div>
+      <div class="zone-select" data-hook-tools hidden>
+        <select aria-label="Accroche à modifier" data-hook></select>
+        <button type="button" class="back-link" data-move-pin>Déplacer</button>
+        <button type="button" class="tool-icon" data-remove-pin aria-label="Retirer cette accroche" title="Retirer cette accroche">{{ icon('x') }}</button>
+      </div>
+      <div class="photo-actions">
+        <button type="button" class="tool-icon" data-up title="Avancer la zone dans le plan" aria-label="Avancer la zone dans le plan">{{ icon('chevron-down') }}</button>
+        <button type="button" class="tool-icon" data-down title="Reculer la zone dans le plan" aria-label="Reculer la zone dans le plan">{{ icon('chevron-down') }}</button>
+        <button type="button" class="back-link" data-redraw>Retracer</button>
+        <button type="button" class="back-link" data-drop>{{ icon('x') }} Retirer la zone</button>
+      </div>
+    </div>
     <div class="photo-actions" data-tools>
       <button type="button" class="back-link" data-plus>{{ icon('plus') }} Tablette</button>
       <button type="button" class="back-link" data-again>{{ icon('rotate-cw') }} Redétecter</button>

@@ -50,15 +50,21 @@
     const state = get('[data-state]'), layer = get('.shelf-lines');
     const review = get('[data-review]'), img = get('img'), plus = get('[data-plus]');
     const modes = get('.photo-modes'), verify = get('[data-verify]');
+    const zones = window.SectionZones.editor(root,changed,()=>({rows,slopes}));
+    let zoning = false;
     let current, rows = [], slopes = [], original, revision = 0, busy = false;
     let reference = false, verified = false;
-    const needsReview = () => !reference && (rows.length<2 || (original?.uncertain && !verified));
+    const needsReview = () => zoning ? zones.incomplete() :
+      !reference && (rows.length<2 || (original?.uncertain && !verified));
     function clear() {
       revision++;
       current = null;
       busy = false;
       original = null;
       reference = verified = false;
+      zoning = false;
+      zones.reset();
+      zones.show(false);
       rows = [];
       slopes = [];
       modes.hidden = true;
@@ -73,7 +79,7 @@
       verify.textContent = 'Confirmer les '+rows.length+' tablettes';
       state.toggleAttribute('data-checked', reference || verified);
       if (reference) state.textContent = 'Repère visuel uniquement · Aucun calcul de tablettes';
-      else if (rows.length<2) state.textContent = 'Détection insuffisante · Accroches ou présentoir : photo repère';
+      else if (rows.length<2) state.textContent = 'Détection insuffisante · Accroches et plateaux : Zones';
       else if (verified) state.textContent = rows.length+' tablettes confirmées';
       else if (needsReview()) state.textContent = rows.length+' lignes possibles · Vérifiez les niveaux manquants et les accroches.';
       else state.textContent = rows.length+' tablettes · À vérifier';
@@ -82,10 +88,16 @@
     function render() {
       verified = false;
       modes.hidden = false;
-      get('[data-rails]').setAttribute('aria-pressed', String(!reference));
+      get('[data-rails]').setAttribute('aria-pressed', String(!reference && !zoning));
+      get('[data-zones]').setAttribute('aria-pressed', String(zoning));
       get('[data-reference]').setAttribute('aria-pressed', String(reference));
-      layer.hidden = get('[data-tools]').hidden = reference;
+      layer.hidden = reference;
+      get('[data-tools]').hidden = reference || zoning;
       layer.replaceChildren();
+      verify.hidden = true;
+      state.removeAttribute('data-checked');
+      zones.show(zoning);
+      if (zoning) return;
       rows.forEach((y,i)=>{
         const item = line(layer,i,y,slopes[i]);
         const handle = item.firstChild;
@@ -142,8 +154,9 @@
       slopes = [...original.slopes];
       render();
     }
-    get('[data-rails]').onclick = ()=>{ if (reference) {reference=false; render();} };
-    get('[data-reference]').onclick = ()=>{ if (!reference) {reference=true; render();} };
+    get('[data-rails]').onclick = ()=>{ if (reference || zoning) {reference=zoning=false; render();} };
+    get('[data-reference]').onclick = ()=>{ if (!reference) {reference=true; zoning=false; render();} };
+    get('[data-zones]').onclick = ()=>{ if (!zoning) {reference=false; zoning=true; render();} };
     verify.onclick = ()=>{ verified=true; updateStatus(); };
     function insert(height) {
       if (reference || rows.length>=20 || root.closest('fieldset')?.disabled) return;
@@ -157,6 +170,11 @@
     layer.onclick = e=>{
       if (e.target!==layer) return;
       const box = layer.getBoundingClientRect();
+      if (zoning) {
+        const relative = n=>Math.max(0,Math.min(1000,Math.round(n*1000)));
+        zones.tap(relative((e.clientX-box.left)/box.width),relative((e.clientY-box.top)/box.height));
+        return;
+      }
       insert(1000*(e.clientY-box.top)/box.height);
     };
     plus.onclick = ()=>{
@@ -196,8 +214,22 @@
         changed();
       }
     };
-    return {clear, busy:()=>busy, image:()=>current?.jpeg, needsReview, reference:()=>reference,
-      geometry:()=>reference ? {reference:true} : {markers:[...rows],slopes:[...slopes]},
+    function editSaved(image,data) {
+      clear();
+      current = {jpeg:data.photo,frame:pixels(image)};
+      img.src = data.photo;
+      review.hidden = get('[data-remove]').hidden = false;
+      original = vision.detect(current.frame);
+      rows = [...(data.markers.length ? data.markers : original.rows)];
+      slopes = [...(data.markers.length ? data.slopes : original.slopes)];
+      zoning = !!data.zones.length;
+      reference = data.reference;
+      zones.reset(data.zones);
+      render();
+    }
+    return {clear, editSaved, busy:()=>busy, image:()=>current?.jpeg, needsReview,
+      reference:()=>reference, zoning:()=>zoning,
+      geometry:()=>zoning ? {zones:zones.values()} : reference ? {reference:true} : {markers:[...rows],slopes:[...slopes]},
       focus:()=> (verify.hidden ? modes : verify).scrollIntoView({block:'center'}),
       signatures:()=>vision.signatures(current.frame,rows)};
   }
@@ -216,12 +248,26 @@
     const diff = get('[data-differences]');
     diff.textContent = '';
     save.disabled = true;
+    if (context?.photo && !replacement.image() && !replacement.busy()) {
+      original.hidden = false;
+      get('[data-edit]').hidden = false;
+    }
     if (!context || !replacement.image()) return;
     if (replacement.reference()) {
       save.disabled = false;
       return;
     }
-    const n = replacement.geometry().markers.length;
+    const {markers,zones} = replacement.geometry();
+    if (zones) {
+      const mismatch = zones.findIndex((z,i)=>!context.sizes[i] || (z.positions && z.positions!==context.sizes[i]));
+      if (zones.length!==context.sizes.length) {
+        diff.textContent = zones.length+' zones sur '+context.sizes.length+' niveaux du plan.';
+      } else if (mismatch>=0) {
+        diff.textContent = 'Zone '+(mismatch+1)+' · Plan : '+context.sizes[mismatch]+' positions.';
+      } else save.disabled = replacement.needsReview();
+      return;
+    }
+    const n = markers.length;
     if (n !== context.sizes.length) {
       diff.textContent = 'Plan : '+context.sizes.length+' tablettes. Photo : '+n+'. Vérifiez les lignes.';
       return;
@@ -242,6 +288,10 @@
     if (dialog.open) dialog.close();
     context = null;
     original.hidden = field.hidden = save.disabled = true;
+    get('.zone-target').hidden = true;
+    get('[data-destination]').replaceChildren();
+    get('[data-slot]').replaceChildren();
+    get('[data-destination]').onchange = get('[data-slot]').onchange = null;
     field.disabled = false;
     image.removeAttribute('src');
     original.querySelector('.shelf-lines').replaceChildren();
@@ -274,17 +324,45 @@
         image.src = data.photo;
         await image.decode();
         if (id!==generation) return;
-        if (!data.reference) context.before = vision.signatures(pixels(image),data.markers);
+        if (data.markers.length) context.before = vision.signatures(pixels(image),data.markers);
         get('[data-date]').textContent = 'Photo du '+new Date(data.version).toLocaleDateString('fr-CA');
         original.hidden = false;
         const layer = original.querySelector('.shelf-lines');
         data.markers.forEach((y,i)=>line(layer,i,y,data.slopes[i]));
         if (shelf && !data.placement_current) {
           message.textContent = 'Emplacement modifié. Actualisez la recherche.';
-        } else if (data.stale) {
+        } else if (data.stale || dirtyLayoutAisles.has(aisle)) {
           message.textContent = 'Plan modifié depuis la photo. Emplacement à vérifier.';
         } else if (data.reference) {
           message.textContent = 'Photo repère · Position non estimée';
+        } else if (data.zones.length) {
+          const picker = get('[data-destination]'), slot = get('[data-slot]');
+          const occupied = new Set(data.occupied.map(([s,p])=>s+':'+p));
+          function showZone(index,chosen) {
+            const zone = data.zones[index];
+            if (!zone || (shelf && !(position>=1 && position<=zone.positions))) return;
+            if (!shelf) {
+              picker.value = String(index);
+              const options = Array.from({length:zone.positions},(_,i)=>{
+                const taken = occupied.has((index+1)+':'+(i+1));
+                return new Option('P'+(i+1)+(taken?' · Occupée':' · Libre'),i+1);
+              });
+              slot.replaceChildren(...options);
+              slot.value = String(chosen || options.find(o=>!occupied.has((index+1)+':'+o.value))?.value || 1);
+            }
+            const pos = shelf ? position : Number(slot.value);
+            window.SectionZones.draw(layer,data.zones,index,pos,shelf ? null : showZone);
+            const detail = zone.kind==='hooks' ? 'Accroche '+pos : 'P'+pos+' · Position approximative';
+            message.textContent = window.SectionZones.label(zone,index)+' · '+detail;
+          }
+          if (!shelf) {
+            get('.zone-target').hidden = false;
+            picker.replaceChildren(...data.zones.map((z,i)=>new Option(window.SectionZones.label(z,i),i)));
+            picker.onchange = ()=>showZone(Number(picker.value));
+            slot.onchange = ()=>showZone(Number(picker.value),Number(slot.value));
+            get('[data-scan-zone]').hidden = _authState.role==='viewer';
+          }
+          showZone(shelf ? shelf-1 : 0);
         } else if (shelf && data.sizes[shelf-1]>=position && !dirtyLayoutAisles.has(aisle)) {
           const area = document.createElement('div');
           area.className = 'photo-position';
@@ -300,6 +378,7 @@
         }
       }
       field.hidden = _authState.role==='viewer' || Boolean(shelf);
+      get('[data-edit]').hidden = !data.photo;
       get('[data-delete]').hidden = !data.photo;
       save.textContent = data.photo ? 'Remplacer la photo' : 'Enregistrer la photo';
     } catch (e) {
@@ -310,17 +389,48 @@
     if (!context || field.disabled) return;
     const {path,key,version,location} = context, id = generation;
     if (method==='DELETE' && !confirm('Supprimer la photo de cette section ?')) return;
+    if (dirtyLayoutAisles.has(location.aisle)) {
+      message.textContent = 'Attendez la sauvegarde du plan et rouvrez la section.';
+      return;
+    }
+    const geometry = replacement.geometry();
+    if (method==='POST' && geometry.zones && context.occupied.length &&
+        JSON.stringify(geometry.zones)!==JSON.stringify(context.zones) &&
+        !confirm('Les produits resteront à leurs positions actuelles. Confirmer la correspondance des zones et des positions ?')) return;
     field.disabled = true;
     try {
-      const body = method==='POST' ? {key,version,...replacement.geometry(),photo:replacement.image()} : {key,version};
+      const body = method==='POST' ? {key,version,...geometry,
+        ...(replacement.image()===context.photo ? {reuse:true} : {photo:replacement.image()})} : {key,version};
+      body.fixture_key = context.fixture_key;
       const {res,data} = await apiFetch(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       if (generation!==id) return;
       if (!res.ok) throw new Error(data.error || 'Modification non confirmée.');
+      if (data.layout && !dirtyLayoutAisles.has(location.aisle)) {
+        applyPlanogramImportResult(location.aisle,location.side,data);
+        refreshPlanUi();
+        updateRayonCtx();
+      }
       await open(location);
     } catch (e) {
       if (generation===id) {field.disabled=false; message.textContent=e.message;}
     }
   }
+  get('[data-edit]').onclick = ()=>{
+    if (!context?.photo || field.disabled) return;
+    replacement.editSaved(image,context);
+    original.hidden = true;
+    save.textContent = 'Enregistrer les repères';
+    get('[data-edit]').hidden = true;
+  };
+  get('[data-scan-zone]').onclick = ()=>{
+    if (!context || context.stale) return;
+    const {aisle,side,section} = context.location;
+    const index = Number(get('[data-destination]').value);
+    const slot = get('[data-slot]').value;
+    if (dirtyLayoutAisles.has(aisle)) return;
+    close();
+    startScanAt(aisle,side,section,index+1,slot);
+  };
   save.onclick = ()=>write('POST');
   get('[data-delete]').onclick = ()=>write('DELETE');
   get('[data-close]').onclick = dialog.oncancel = close;

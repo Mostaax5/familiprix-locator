@@ -7320,11 +7320,12 @@ def section_photo():
     from auth import utc_now_iso
     from domain import section_photos
     from domain.layout import valid_aisle_name, MAX_LAYOUT_SECTIONS
-    from routes.layout import get_layout_row, _lock_layout_rows, _StaleStructureError
+    from routes.layout import (get_layout_row, _lock_layout_rows, _StaleStructureError,
+                               _layout_row_payload, _persist_aisle_config)
 
     editing = request.method in ("POST", "DELETE")
     if editing:
-        _, error = require_editor()
+        username, error = require_editor()
         if error:
             return error
     if (request.content_length or 0) > 1_300_000:
@@ -7341,37 +7342,67 @@ def section_photo():
     try:
         if editing:
             _lock_layout_rows(db, [row])
-        sizes, key, placements = section_photos.snapshot(db, row, location)
+        sizes, key, placements, fixture_key = section_photos.snapshot(db, row, location)
         record = db.execute("""SELECT markers,layout_key,jpeg,updated FROM section_photos
             WHERE aisle=? AND side=? AND section=?""", (aisle,side,str(number))).fetchone()
         version = record["updated"] if record else ""
         if not editing:
-            markers, slopes = section_photos.saved_geometry(record)
+            markers, slopes, zones = section_photos.saved_geometry(record)
             # A search result may predate both the plan and its replacement photo.
             target = [request.args.get(k) for k in ("product_id", "barcode", "shelf", "position")]
             placement_current = "shelf" not in request.args or any(
                 [str(v) for v in placement] == target for placement in placements)
-            response = jsonify(sizes=sizes, key=key, version=version,
+            response = jsonify(sizes=sizes, key=key, version=version, zones=zones, fixture_key=fixture_key,
+                occupied=[[p[2],p[3]] for p in placements] if zones and "shelf" not in request.args else [],
                 placement_current=placement_current,
-                stale=bool(record and record["layout_key"] != key),
-                markers=markers, slopes=slopes, reference=bool(record and not markers),
+                stale=bool(record and record["layout_key"] != (fixture_key if zones else key)),
+                markers=markers, slopes=slopes, reference=bool(record and not markers and not zones),
                 photo=section_photos.data_url(record["jpeg"]) if record else "")
             response.headers["Cache-Control"] = "private, no-store"
             return response
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or body.get("key") != key or body.get("version") != version:
             return jsonify(error="La photo ou le plan a changé. Rouvrez la section."), 409
+        if body.get("fixture_key", fixture_key) != fixture_key:
+            return jsonify(error="La structure a changé. Rouvrez la section."), 409
+        layout = None
         if request.method == "DELETE":
             db.execute("DELETE FROM section_photos WHERE aisle=? AND side=? AND section=?",
                        (aisle,side,str(number)))
         else:
-            markers, slopes = section_photos.geometry(body)
+            zones = []
+            if "zones" in body and body["zones"] != []:
+                zones = section_photos.validate_zones(body)
+                section_photos.fit_zones(zones, sizes)
+                markers, slopes = [], []
+            else:
+                markers, slopes = section_photos.geometry(body)
             if markers and len(markers) != len(sizes):
                 return jsonify(error="Le nombre de tablettes diffère du plan."), 409
-            jpeg = section_photos.clean_photo(body.get("photo"))
-            section_photos.save(db, location, key, jpeg, markers, slopes, utc_now_iso())
+            if body.get("reuse") is True and record:
+                jpeg = record["jpeg"]
+            else:
+                jpeg = section_photos.clean_photo(body.get("photo"))
+            now = utc_now_iso()
+            if zones:
+                previous = section_photos.saved_geometry(record)[2]
+                config = _layout_row_payload(row)["config"]
+                section = config["sides"][side]["sections"][number-1]
+                labels = section["labels"]
+                # Keep user-supplied plan labels, including ones edited independently.
+                updated = [section_photos.zone_label(zone) if not labels[i] or
+                           (i < len(previous) and labels[i] == section_photos.zone_label(previous[i]))
+                           else labels[i] for i, zone in enumerate(zones)]
+                if updated != labels:
+                    section["labels"] = updated
+                    _persist_aisle_config(db, aisle, config, username, now)
+                    saved_row = get_layout_row(db, aisle)
+                    layout = _layout_row_payload(saved_row)
+                    _, _, _, fixture_key = section_photos.snapshot(db, saved_row, location)
+            section_photos.save(db, location, fixture_key if zones else key,
+                                jpeg, markers, slopes, zones, now)
         db.commit()
-        return jsonify(success=True)
+        return jsonify(success=True,layout=layout)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     except _StaleStructureError:
@@ -7383,7 +7414,8 @@ def setup_section():
     from domain.section_setup import find_section
     from domain import section_photos
     from domain.layout import valid_aisle_name, normalize_layout_config, MAX_LAYOUT_SECTIONS
-    from routes.layout import get_layout_row, _lock_layout_rows, _StaleStructureError
+    from routes.layout import (get_layout_row, _lock_layout_rows, _StaleStructureError,
+                               _persist_aisle_config, _layout_row_payload)
 
     username, error = require_editor()
     if error:
@@ -7399,11 +7431,24 @@ def setup_section():
             or type(number) is not int or not 1 <= number <= MAX_LAYOUT_SECTIONS):
         return jsonify(error="Vérifiez l’allée, le côté et la section."), 400
     db = get_db()
+    empty = data.get("empty") is True
+    zones = []
     try:
         markers = slopes = None
-        if "markers" in data or "slopes" in data or data.get("reference") is True:
+        if "zones" in data:
+            zones = section_photos.validate_zones(data)
+        elif "markers" in data or "slopes" in data or data.get("reference") is True:
             markers, slopes = section_photos.geometry(data)
-        match = find_section(db, data.get("scans"), len(markers) if markers else None)
+        if empty:
+            if not zones or data.get("scans"):
+                return jsonify(error="La création sans PDF exige des zones sans produits."), 400
+            match = dict(state="matched", positions=[z["positions"] for z in zones],
+                         products=[], source="empty", first=1, last=len(zones))
+        else:
+            match = find_section(db, data.get("scans"), len(zones or markers or []) or None,
+                                 zones=bool(zones))
+        if zones and match["state"] == "matched":
+            section_photos.fit_zones(zones, match["positions"])
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     if match["state"] != "matched":
@@ -7420,10 +7465,14 @@ def setup_section():
     target = sections[number-1]
     previous = target["shelves"]
     next_sizes = match["positions"]
+    if zones and (any(target["labels"]) or (empty and previous)):
+        return jsonify(error="Cette section est déjà configurée. Modifiez sa photo depuis le plan."), 409
     if any(target["labels"][len(next_sizes):]):
         return jsonify(error="Des tablettes nommées seraient supprimées. Vérifiez le plan."), 409
     stamp = [aisle, side, number, match["source"], match["first"], match["last"],
-             data["scans"], row["modified_at"] if row else None, previous, markers]
+             data.get("scans"), row["modified_at"] if row else None, previous, markers]
+    if zones:
+        stamp.append(zones)
     if slopes and any(slopes):
         stamp.append(slopes)
     preview = hashlib.sha256(json.dumps(stamp).encode()).hexdigest()
@@ -7432,7 +7481,7 @@ def setup_section():
     if confirm:
         if data.get("preview") != preview:
             return jsonify(error="Le plan ou les repères ont changé. Recalculez l’aperçu."), 409
-        if markers is not None:
+        if markers is not None or zones:
             try:
                 photo = section_photos.clean_photo(data.get("photo"))
             except ValueError as exc:
@@ -7453,11 +7502,31 @@ def setup_section():
                   (aisle, side, str(number))).fetchone():
         db.rollback()
         return jsonify(error="Cette section contient déjà des produits. Aucun remplacement automatique."), 409
+    if (zones or markers is not None) and db.execute(
+            "SELECT 1 FROM section_photos WHERE aisle=? AND side=? AND section=?",
+            (aisle, side, str(number))).fetchone():
+        db.rollback()
+        return jsonify(error="Photo existante. Vérifiez la section dans le plan."), 409
     if not confirm:
-        return jsonify(**match, preview=preview, previous=previous)
+        return jsonify(**match, preview=preview, previous=previous, zones=zones)
 
     target["shelves"] = next_sizes
     target["labels"] = (target["labels"] + [""] * len(next_sizes))[:len(next_sizes)]
+    if zones:
+        target["labels"] = [section_photos.zone_label(zone) for zone in zones]
+    if empty:
+        now = utc_now_iso()
+        location = (aisle, side, number)
+        try:
+            _persist_aisle_config(db, aisle, config, username, now)
+            saved_row = get_layout_row(db, aisle)
+            _, _, _, fixture_key = section_photos.snapshot(db, saved_row, location)
+            section_photos.save(db, location, fixture_key, photo, [], [], zones, now)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return jsonify(success=True, imported=0, layout=_layout_row_payload(saved_row))
     db.execute("UPDATE aisle_layouts SET config_json=? WHERE aisle=?", (json.dumps(config), aisle))
     # Keep the layout, products and history in the existing single transaction.
     # The client supplies only the scans and destination, never the PDF rows.
@@ -7465,7 +7534,7 @@ def setup_section():
         "aisle": aisle, "side": side, "start_section": number,
         "tablette_start": match["first"], "tablette_end": match["last"],
         "products": match["products"], "plano": match["plano"],
-    }, username, initializing=True, section_photo_data=(photo, markers, slopes) if photo else None)
+    }, username, initializing=True, section_photo_data=(photo, markers, slopes, zones) if photo else None)
     if isinstance(result, tuple):
         db.rollback()
     return result
@@ -7928,8 +7997,9 @@ def _apply_planogram_import(data, username, initializing=False, section_photo_da
         if section_photo_data:
             from domain import section_photos
             location = (aisle, side, start_section)
-            _, layout_key, _ = section_photos.snapshot(db, get_layout_row(db, aisle), location)
-            section_photos.save(db, location, layout_key, *section_photo_data, now)
+            _, layout_key, _, fixture_key = section_photos.snapshot(db, get_layout_row(db, aisle), location)
+            key = fixture_key if section_photo_data[3] else layout_key
+            section_photos.save(db, location, key, *section_photo_data, now)
         plano = data.get("plano") if isinstance(data.get("plano"), dict) else {}
         store = str(data.get("store", "")).strip()[:120]
         db.execute(
