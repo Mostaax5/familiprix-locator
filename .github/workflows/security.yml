@@ -47,7 +47,7 @@ jobs:
       - name: JavaScript tests
         shell: bash
         run: |
-          for test_file in tests/*.js; do
+          for test_file in tests/*.js tests/*.mjs; do
             node "$test_file"
           done
       - name: Install browser verification dependencies
