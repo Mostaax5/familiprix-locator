@@ -7,6 +7,7 @@
   <title>Scanner un produit | {{ store_config.name }}</title>
   <link rel="icon" href="/static/icon.svg">
   <link rel="stylesheet" href="/static/catalogue/scan.css?v={{ asset_version }}">
+  <link rel="preload" as="script" href="/static/vendor/zxing-library-0.21.3.min.js">
   <script type="module" src="/static/catalogue/scan-page.js?v={{ asset_version }}"></script>
 </head>
 {% macro icon(name) -%}<svg aria-hidden="true"><use href="/static/vendor/controls.svg#{{ name }}"/></svg>{%- endmacro %}
@@ -26,6 +27,11 @@
         <div class="target"></div>
         <button id="stop" type="button" title="Arrêter la caméra" aria-label="Arrêter la caméra">{{ icon('x') }}</button>
         <button id="flash" type="button" title="Lampe" aria-label="Lampe" aria-pressed="false" hidden>{{ icon('flashlight') }}</button>
+      </div>
+      <div id="zoom" role="group" aria-label="Zoom de la caméra" hidden>
+        {% for zoom in (1, 1.5, 2, 3, 4) %}
+        <button type="button" data-zoom="{{ zoom }}" aria-pressed="false">{{ zoom|string|replace('.', ',') }}×</button>
+        {% endfor %}
       </div>
       <div class="actions">
         <button type="button" id="open">{{ icon('camera') }}Ouvrir la caméra</button>

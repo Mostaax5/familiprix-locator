@@ -75,9 +75,18 @@ db.commit();db.close()
     // The native detector accepts the camera but never returns a result.
     await page.setViewportSize({width:375,height:812});
     await page.addInitScript(()=>{
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message',e=>{
+            if(e.data.ready) window.decoderReady=true;
+            if(e.data.codes?.length) window.workerRead=true;
+          });
+        }
+      };
       window.BarcodeDetector=class {
         static async getSupportedFormats(){return ['upc_a'];}
-        async detect(){return [];}
+        async detect(canvas){window.detectWidth=canvas.width;return [];}
       };
       navigator.mediaDevices.getUserMedia=async()=>{
         const canvas=document.createElement('canvas');
@@ -88,12 +97,21 @@ db.commit();db.close()
           ctx.fillStyle='black';
           for(const [width,offsets] of [[3,[0,6,27,33,57,90,111,138,144,165,186,192,228,234,255,270,276,282]],
               [6,[18,66,78,102,129]],[12,[39]],[9,[117,150,171,198,213,243]]])
-            for(const x of offsets)ctx.fillRect(490+x,266,width,188);
+            for(const x of offsets)ctx.fillRect((window.atEdge?80:490)+x,266,width,188);
         }
         draw();
         window.barcodePhoto=canvas.toDataURL();
         const stream=canvas.captureStream(15);
         window.testTrack=stream.getVideoTracks()[0];
+        if(window.hardware){
+          let zoom=1;
+          window.testTrack.getCapabilities=()=>({zoom:{min:1,max:2,step:0.5},torch:true});
+          window.testTrack.applyConstraints=async({advanced})=>{
+            window.constraints=Object.assign({},...advanced);
+            zoom=window.ignoreZoom ? 1 : window.constraints.zoom;
+          };
+          window.testTrack.getSettings=()=>({zoom});
+        }
         const timer=setInterval(()=>stream.active?draw():clearInterval(timer),60);
         return stream;
       };
@@ -105,6 +123,44 @@ db.commit();db.close()
     assert.equal(await page.evaluate(()=>window.testTrack.readyState),'ended');
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     const photo=Buffer.from(await page.evaluate(()=>window.barcodePhoto.split(',')[1]),'base64');
+    // A different product at the edge of a shelf is outside the zoomed view.
+    await page.evaluate(()=>{window.atEdge=true;});
+    await page.click('#again');
+    await page.waitForFunction(()=>window.decoderReady && window.detectWidth && window.testTrack.readyState==='live',null,{timeout:6000});
+    const cropWidth=await page.locator('#video').evaluate(v=>720*v.clientWidth/v.clientHeight);
+    assert.equal(await page.evaluate(()=>window.detectWidth),Math.round(cropWidth/2));
+    assert.equal(await page.locator('#zoom [aria-pressed=true]').innerText(),'2×');
+    assert.equal(await page.locator('#video').evaluate(v=>v.style.transform),'scale(2)');
+    if(process.env.SCAN_SCREENSHOT) await page.screenshot({path:process.env.SCAN_SCREENSHOT});
+    await page.click('[data-zoom="3"]');
+    await page.waitForFunction(w=>window.detectWidth===w,Math.round(cropWidth/3),{timeout:3000});
+    await page.click('#stop');
+    await page.click('#open');
+    await page.waitForFunction(()=>document.querySelector('#video').style.transform==='scale(3)');
+    await page.click('[data-zoom="1"]');
+    await page.locator('#locations p').first().waitFor({timeout:5000});
+    assert.equal(await page.evaluate(()=>window.workerRead),true);
+    await page.evaluate(()=>{window.hardware=true;window.atEdge=false;localStorage.setItem('familiprixZoom','2');});
+    await page.evaluate(()=>{
+      // Simulate a camera with controls, but keep the image blank during setup.
+      const original=navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia=async()=>{
+        const stream=await original();
+        stream.getVideoTracks()[0].enabled=false;
+        return stream;
+      };
+    });
+    await page.click('#again');
+    await page.waitForFunction(()=>window.constraints?.zoom===2 && document.querySelector('#video').style.transform==='scale(1)');
+    await page.click('#flash');
+    await page.waitForFunction(()=>window.constraints.torch && window.constraints.zoom===2);
+    await page.click('[data-zoom="4"]');
+    await page.waitForFunction(()=>window.constraints.zoom===2 && document.querySelector('#video').style.transform==='scale(2)');
+    await page.evaluate(()=>{window.ignoreZoom=true;});
+    await page.click('[data-zoom="1.5"]');
+    await page.waitForFunction(()=>window.constraints.torch && window.constraints.zoom===1.5 && document.querySelector('#video').style.transform==='scale(1.5)');
+    await page.click('#stop');
+    assert.equal(await page.evaluate(()=>window.testTrack.readyState),'ended');
     await page.locator('#barcode').fill('063848907666');
     await page.locator('#barcode').press('Enter');
     await page.getByText(/Code incomplet/).waitFor();
@@ -132,7 +188,20 @@ db.commit();db.close()
     await page.unroute('**/api/catalogue/item?*');
     await page.locator('#photo').setInputFiles({name:'test.png',mimeType:'image/png',buffer:photo});
     await page.locator('#locations p').first().waitFor({timeout:5000});
+    const rotated=await page.evaluate(async data=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=1500;canvas.height=1200;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='white';ctx.fillRect(0,0,1500,1200);
+      const image=new Image();image.src=data;await image.decode();
+      ctx.translate(48,40);ctx.rotate(Math.PI/2);
+      ctx.drawImage(image,465,252,335,216,0,-90,335,90);
+      window.workerRead=false;
+      return canvas.toDataURL().split(',')[1];
+    },'data:image/png;base64,'+photo.toString('base64'));
+    await page.locator('#photo').setInputFiles({name:'rotated.png',mimeType:'image/png',buffer:Buffer.from(rotated,'base64')});
+    await page.waitForFunction(()=>window.workerRead && document.querySelectorAll('#locations p').length===2,null,{timeout:5000});
     assert.equal(errors.length,0,JSON.stringify(errors));
-    console.log(JSON.stringify({passed:true,viewport:'390x844 and 1440x1000',flows:['pagination','UPC','duplicate placements','bilingual search','comparison','empty state','facets','URL restoration','cross-connection invalidation','no uncertain media','no bulk catalogue download'],pageErrors:errors}));
+    console.log(JSON.stringify({passed:true,viewport:'375x812, 390x844 and 1440x1000',flows:['pagination','UPC','duplicate placements','bilingual search','comparison','empty state','facets','URL restoration','cross-connection invalidation','no uncertain media','no bulk catalogue download','worker decode','zoom and torch','off-centre rotated photo','device save and rescan'],pageErrors:errors}));
   } finally {if(browser)await browser.close();server.kill('SIGTERM');}
 })().catch(error=>{console.error(error);process.exitCode=1;});

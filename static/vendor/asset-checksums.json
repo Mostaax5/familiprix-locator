@@ -1,6 +1,9 @@
 {
   "quagga-1.10.2.min.js": "83df949c9578c8240004e9663338b8420f0002db823ce6d634671a2d4b0be93c",
   "zxing-library-0.21.3.min.js": "d7cc8f69dd70bdcf3ac00c9ae572bf2acb9f4132ba379c72df842e4db918652d",
+  "zxing-wasm-reader-3.1.9.js": "456a27a109cfc6019695f19de634e8aac9e92b0b984757036de467a3c4f31057",
+  "zxing-wasm-reader-3.1.9.wasm": "98354cd653ca45dd875673c34ab4b0e995672f3eda758d6ab79a1ed8b77811f1",
+  "ZXING-WASM-LICENSE.txt": "fb506e4ade12d7a9efa67c9d76a9a28c8e15d347ca49a69e48e29b40b34ad2ab",
   "ZXING-LICENSE.txt": "849b3ff4527ff587eecc78736b5685bbba7a44b071f3b944da914e832292f6c0",
   "QUAGGA-LICENSE.txt": "d11ef91902be5b0b30af65719b36131d0ff9a1cc6844a289967bc8ec172b9962",
   "ocr/tesseract-core-lstm.wasm": "5db58ea4d1bd4256be81e8ae3b4fa226c4625dfba1850b1b3308dbf3700e9929",

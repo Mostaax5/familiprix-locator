@@ -40,27 +40,143 @@ async function camera() {
   }
 }
 
-// Read a narrow band at native resolution. Alternate orientations without
-// allocating a full-resolution bitmap or opening a second stream.
+// One worker, at most one frame in flight, reused between consecutive scans.
+let worker, pending, idleTimer, ready = false;
+function releaseWorker() {
+  clearTimeout(idleTimer);
+  worker?.terminate();
+  worker = null;
+  ready = false;
+  pending?.(null);
+  pending = null;
+}
+
+function warmReader() {
+  if (!window.Worker || !window.WebAssembly || worker) return;
+  try {
+    worker = new Worker(new URL("./barcode-worker.js", import.meta.url));
+    worker.onerror = releaseWorker;
+    worker.onmessage = ({data}) => {
+      if (data.failed) return releaseWorker();
+      if (data.ready) ready = true;
+      else {
+        pending?.(readNative(data.codes));
+        pending = null;
+      }
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(releaseWorker, 30000);
+    };
+    idleTimer = setTimeout(releaseWorker, 12000);
+  } catch { releaseWorker(); }
+}
+
+function decodePixels(ctx, thorough) {
+  if (!ready || pending) return Promise.resolve(null);
+  const image = ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height);
+  return new Promise(resolve => {
+    pending = resolve;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(releaseWorker, thorough ? 3000 : 1200);
+    try { worker.postMessage({image, thorough}, [image.data.buffer]); }
+    catch { releaseWorker(); }
+  });
+}
+
+window.addEventListener("pagehide", releaseWorker);
+
+// Respect object-fit:cover as well as digital zoom. Both decoders see the
+// same rectangle as the preview, including portrait video on a wide screen.
+function pixels(video, zoom) {
+  const width = video.videoWidth, height = video.videoHeight;
+  const aspect = video.clientWidth / video.clientHeight || width / height;
+  const w = Math.min(width, height * aspect) / zoom;
+  const h = Math.min(height, width / aspect) / zoom;
+  return {x:(width-w)/2, y:(height-h)/2, w, h};
+}
+
+function draw(ctx, image, rect, limit) {
+  const {x,y,w,h} = rect;
+  const scale = Math.min(1, limit / Math.max(w,h));
+  const width = Math.max(1,Math.round(w * scale)), height = Math.max(1,Math.round(h * scale));
+  if (ctx.canvas.width !== width) ctx.canvas.width = width;
+  if (ctx.canvas.height !== height) ctx.canvas.height = height;
+  ctx.fillStyle = "white";
+  ctx.fillRect(0,0,width,height);
+  ctx.drawImage(image,x,y,w,h,0,0,width,height);
+  return ctx.canvas;
+}
+
+function cameraControls(video, track, change, stopped) {
+  let caps = {};
+  try { caps = track.getCapabilities?.() || {}; } catch {}
+  let requested = 1, applied = 1, torch = false, updating = false, retry = false;
+  const range = caps.zoom;
+  function show() {
+    const digital = Math.max(1,requested/applied);
+    video.style.transform = "scale(" + digital + ")";
+    change(digital);
+  }
+  async function apply() {
+    // A browser can silently ignore an advanced constraint. Use only the
+    // reported zoom for the lens, with a crop for any remaining magnification.
+    show();
+    if ((!range && !caps.torch) || !track.applyConstraints) return;
+    if (updating) { retry = true; return; }
+    updating = true;
+    do {
+      retry = false;
+      const advanced = [];
+      if (range) {
+        const min = range.min ?? 1, max = range.max ?? requested;
+        const target = Math.max(min, Math.min(max, requested));
+        const step = range.step || 0;
+        const zoom = step ? min + Math.floor((target-min)/step + 1e-6)*step : target;
+        advanced.push({zoom});
+      }
+      if (caps.focusMode?.includes("continuous")) advanced.push({focusMode:"continuous"});
+      if (caps.torch) advanced.push({torch});
+      try { await track.applyConstraints({advanced}); }
+      catch {
+        // Some cameras reject combining torch, focus and zoom in one call.
+        if (range && advanced.length > 1 && !stopped()) {
+          try { await track.applyConstraints({advanced:[advanced[0]]}); } catch {}
+        }
+      }
+      if (stopped()) return;
+      try { applied = Number(track.getSettings?.().zoom) || 1; } catch { applied = 1; }
+      show();
+    } while (retry);
+    updating = false;
+  }
+  return {
+    hasTorch:Boolean(caps.torch),
+    zoom(value) { requested = value; void apply(); },
+    torch(value) { torch = value; void apply(); },
+  };
+}
+
+// Fast first pass while the worker loads, or fallback on older browsers.
 function decoder() {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", {willReadFrequently:true});
-  return (reader, image, step) => {
-    const w = image.videoWidth || image.naturalWidth, h = image.videoHeight || image.naturalHeight;
-    const rotate = step % 4 === 3;
+  return (reader, image, step, photo = false) => {
+    const w = image.videoWidth || image.naturalWidth || image.width;
+    const h = image.videoHeight || image.naturalHeight || image.height;
+    const rotate = photo ? step % 2 === 1 : step % 4 === 3;
     const width = rotate ? h : w, height = rotate ? w : h;
-    const scale = Math.min(1, 1440 / width);
+    const scale = Math.min(2, Math.max(1, 760/width), 1600/width);
     const target = Math.round(width * scale);
     if (canvas.width !== target) canvas.width = target;
     if (canvas.height !== 144) canvas.height = 144;
-    const center = [0.5,0.40,0.60,0.5][step % 4];
+    const center = photo ? [0.5,0.25,0.75,0.125,0.875,0.375,0.625][step>>1] :
+      [0.5,0.36,0.64,0.5][step % 4];
     ctx.save();
     ctx.fillStyle = "white";
     ctx.fillRect(0,0,target,144);
     ctx.translate(target/2,72);
-    if (rotate) ctx.rotate(Math.PI/2);
     ctx.scale(scale,scale);
-    ctx.drawImage(image, -w/2, -height*center + (rotate ? (height-h)/2 : 0));
+    if (rotate) ctx.rotate(Math.PI/2);
+    ctx.drawImage(image, rotate ? -w*center : -w/2, rotate ? -h/2 : -h*center);
     ctx.restore();
     const z = window.ZXing;
     const src = new z.HTMLCanvasElementLuminanceSource(canvas);
@@ -78,25 +194,42 @@ function readNative(results) {
 export async function scanPhoto(file) {
   const image = new Image();
   const url = URL.createObjectURL(file);
+  warmReader();
   try {
     image.src = url;
     await image.decode();
-    const valuesFound = await Promise.race([
-      nativeReader().then(async native => native ? readNative(await native.detect(image)) : []).catch(() => []),
-      new Promise(resolve => setTimeout(() => resolve([]), 500)),
-    ]);
-    if (valuesFound.length > 1) throw new Error("multiple");
-    if (valuesFound.length) return valuesFound[0];
-    const reader = await localReader(), read = decoder();
-    const values = new Set([0,1,2,3].map(step => read(reader,image,step)).filter(Boolean));
-    if (values.size > 1) throw new Error("multiple");
+    const native = nativeReader().then(async detector =>
+      detector ? readNative(await detector.detect(image)) : []).catch(() => []);
+    const reader = await localReader().catch(() => null), read = decoder();
+    const values = new Set();
+    const add = codes => {
+      for (const code of codes || []) if (code) values.add(code);
+      if (values.size > 1) throw new Error("multiple");
+    };
+    if (reader) add([0,1,2,3].map(step => read(reader,image,step,true)));
+    add(await Promise.race([native,new Promise(resolve => setTimeout(resolve,250))]));
+    // For difficult photos scan the entire frame at high resolution, including
+    // rotated labels and corners. Bound the decoded pixel buffer on phones.
+    const deadline = performance.now() + (values.size ? 100 : 2200);
+    while (worker && (!ready || pending) && performance.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve,30));
+    if (ready && !pending) {
+      const ctx = document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+      const w = image.naturalWidth, h = image.naturalHeight;
+      draw(ctx, image, {x:0,y:0,w,h}, Math.min(2800, Math.sqrt(3600000/(w*h))*Math.max(w,h)));
+      add(await decodePixels(ctx,true));
+    }
+    if (!values.size && reader) {
+      for (let i=4;i<14;i++) add([read(reader,image,i,true)]);
+    }
     return [...values][0] || "";
   } finally { URL.revokeObjectURL(url); }
 }
 
-export function startScanner(video, onCode, onStatus, onTrack = () => {}) {
+export function startScanner(video, onCode, onStatus, onControls) {
   let stopped = false, stream, timer, idle, native, reader, step = 0;
-  let detecting = false, lastLocal = -Infinity, multipleUntil = 0;
+  let detecting = false, multipleUntil = 0, zoom = 1, revision = 0, tick = 0;
+  const ctx = document.createElement("canvas").getContext("2d",{willReadFrequently:true});
   const read = decoder();
   function stop() {
     stopped = true;
@@ -105,7 +238,10 @@ export function startScanner(video, onCode, onStatus, onTrack = () => {}) {
     document.removeEventListener("visibilitychange", visibility);
     if (stream) {
       stream.getTracks().forEach(t => t.stop());
-      if (video.srcObject === stream) video.srcObject = null;
+      if (video.srcObject === stream) {
+        video.srcObject = null;
+        video.style.transform = "";
+      }
     }
   }
   function fail(message) {
@@ -116,32 +252,44 @@ export function startScanner(video, onCode, onStatus, onTrack = () => {}) {
   function visibility() {
     if (document.hidden) fail("Caméra arrêtée.");
   }
-  function accept(code) {
-    if (!code || stopped || performance.now() < multipleUntil) return;
+  function accept(codes, from) {
+    if (stopped || from !== revision || !codes?.length) return;
+    if (codes.length > 1) {
+      multipleUntil = performance.now() + 500;
+      onStatus("Plusieurs codes visibles. Isolez un seul produit.");
+      return;
+    }
+    if (!codes[0] || performance.now() < multipleUntil) return;
     stop();
-    onCode(code);
+    onCode(codes[0]);
   }
   function frame() {
     if (stopped) return;
-    const now = performance.now();
-    if (video.readyState >= 2 && video.videoWidth) {
+    const from = revision;
+    timer = setTimeout(frame, tick < 20 ? 65 : 105);
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || performance.now() < multipleUntil) return;
+    if (multipleUntil) {
+      multipleUntil = 0;
+      onStatus("Cadrez un seul code-barres.");
+    }
+    try {
+      const image = draw(ctx,video,pixels(video,zoom),1440);
       if (native && !detecting) {
         detecting = true;
-        native.detect(video).then(results => {
-          if (stopped) return;
-          const values = readNative(results);
-          if (values.length > 1) {
-            multipleUntil = performance.now() + 550;
-            onStatus("Plusieurs codes visibles. Isolez un seul produit.");
-          } else accept(values[0]);
-        }).catch(() => { native = null; }).finally(() => { detecting = false; });
+        Promise.resolve().then(() => native.detect(image))
+          .then(results => accept(readNative(results),from))
+          .catch(() => { native = null; }).finally(() => { detecting = false; });
       }
-      if (reader && now >= multipleUntil && now - lastLocal >= (native ? 145 : 85)) {
-        lastLocal = now;
-        try { accept(read(reader, video, step++)); } catch { /* Frame not ready. */ }
+      // Keep an occasional independent line scan for hard labels. Do not
+      // stack two costly CPU reads on a frame or queue work behind a slow one.
+      if (reader && (!ready || (!pending && tick % 8 === 7))) {
+        const code = read(reader,image,step++);
+        if (code) accept([code],from);
+      } else if (ready && !pending) {
+        void decodePixels(ctx, tick % 4 === 2).then(values => accept(values,from));
       }
-    }
-    if (!stopped) timer = setTimeout(frame, native ? 65 : 45);
+      tick++;
+    } catch { /* A frame can be unavailable during rotation. */ }
   }
   document.addEventListener("visibilitychange", visibility);
   idle = setTimeout(() => fail("Caméra en veille."), 45000);
@@ -150,8 +298,9 @@ export function startScanner(video, onCode, onStatus, onTrack = () => {}) {
     return stop;
   }
   void nativeReader().then(value => { native = value; });
+  warmReader();
   void localReader().then(value => { reader = value; }).catch(() => {
-    if (!native) fail("Lecteur indisponible. Réessayez.");
+    if (!native && !worker) fail("Lecteur indisponible. Réessayez.");
   });
   void camera().then(async media => {
     stream = media;
@@ -161,7 +310,12 @@ export function startScanner(video, onCode, onStatus, onTrack = () => {}) {
     video.srcObject = media;
     const track = media.getVideoTracks()[0];
     track.addEventListener?.("ended", () => fail("Caméra déconnectée."));
-    onTrack(track);
+    onControls(cameraControls(video, track, value => {
+      zoom = value;
+      revision++;
+      tick = 0;
+      multipleUntil = 0;
+    }, () => stopped));
     await video.play();
     if (stopped) return;
     onStatus("Cadrez un seul code-barres.");

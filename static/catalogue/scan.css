@@ -32,7 +32,11 @@ h2 { font-size:21px; line-height:1.25; margin:6px 0; }
 .actions { flex-wrap:wrap; gap:8px; }
 .actions button { flex:1 1 auto; }
 #viewer { position:relative; background:#171922; aspect-ratio:1.65; margin-bottom:10px; overflow:hidden; border-radius:8px; }
-video { width:100%; height:100%; object-fit:cover; }
+video { display:block; width:100%; height:100%; object-fit:cover; }
+#zoom { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:3px; background:#eef1f5; border-radius:8px; margin-bottom:12px; }
+#zoom button { color:var(--ink); background:transparent; padding:6px 0; border-radius:6px; min-height:44px; }
+#zoom button:hover { background:white; }
+#zoom button[aria-pressed=true] { background:var(--red); color:white; }
 .target { position:absolute; inset:30% 6%; border:2px solid white; border-radius:7px; box-shadow:0 0 0 500px #10151b50; }
 .target::before { content:""; position:absolute; height:2px; background:#ff3a53; width:100%; top:50%; }
 #viewer button { position:absolute; top:6px; right:6px; color:white; background:#161c26db; min-width:46px; padding:6px; }

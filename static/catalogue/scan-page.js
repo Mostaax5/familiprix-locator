@@ -47,6 +47,7 @@ function message(id, value, warning = false) {
 function closeCamera() {
   stop();
   $("viewer").hidden = true;
+  $("zoom").hidden = true;
   $("open").hidden = false;
   $("flash").hidden = true;
   message("camera-status", "");
@@ -82,15 +83,28 @@ function openCamera() {
     if (current !== generation) return;
     if (ended) closeCamera();
     message("camera-status", text);
-  }, track => {
-    if (!track.getCapabilities?.().torch) return;
-    $("flash").hidden = false;
-    $("flash").onclick = async () => {
-      const torch = $("flash").getAttribute("aria-pressed") !== "true";
-      try {
-        await track.applyConstraints({advanced:[{torch}]});
-        if (current === generation) $("flash").setAttribute("aria-pressed", String(torch));
-      } catch { $("flash").hidden = true; }
+  }, controls => {
+    const buttons = [...$("zoom").querySelectorAll("button")];
+    const select = zoom => {
+      for (const button of buttons) button.setAttribute("aria-pressed", String(Number(button.dataset.zoom) === zoom));
+      controls.zoom(zoom);
+    };
+    let preferred = 2;
+    try {
+      const saved = Number(localStorage.getItem("familiprixZoom"));
+      if (buttons.some(b => Number(b.dataset.zoom) === saved)) preferred = saved;
+    } catch { /* Private browsing may disable storage. */ }
+    select(preferred);
+    $("zoom").hidden = false;
+    for (const button of buttons) button.onclick = () => {
+      select(Number(button.dataset.zoom));
+      try { localStorage.setItem("familiprixZoom", button.dataset.zoom); } catch {}
+    };
+    $("flash").hidden = !controls.hasTorch;
+    $("flash").onclick = () => {
+      const enabled = $("flash").getAttribute("aria-pressed") !== "true";
+      $("flash").setAttribute("aria-pressed", String(enabled));
+      controls.torch(enabled);
     };
   });
 }
@@ -246,7 +260,7 @@ async function lookup(value, decoded = false) {
   $("again").hidden = false;
   $("capture").hidden = true;
   $("history").open = false;
-  message("feedback", "Lecture du catalogue…");
+  message("feedback", decoded ? "Code lu. Recherche dans le catalogue…" : "Lecture du catalogue…");
   const saved = local("readonly", store => store.get(key)).catch(() => null);
   let doc;
   try {

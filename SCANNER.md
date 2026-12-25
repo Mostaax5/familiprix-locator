@@ -7,7 +7,19 @@ again, read this first. Do **not** re-derive it from scratch.
 
 ---
 
-## The big picture: 3 decode engines run in parallel
+## Public scanner (/scan)
+
+The catalogue and Scan tab use `static/catalogue/scanner.js`. The zoom presets
+default to 2x and persist in `familiprixZoom`. Only the zoom reported by the
+camera counts as applied; both preview and decoder use the remaining crop.
+Keep their geometry aligned with `object-fit: cover`, including portrait video.
+
+The native detector and a local JS reader can start without waiting for the
+ZXing-C++ reader worker to warm up. The worker processes one frame at a time
+and checks the full photo on file selection. Run `tests/e2e_catalogue.cjs`
+to exercise a simulated camera, hardware and digital zoom, and rotated photos.
+
+## Employee placement and expiry scanner (static/scanner.js)
 
 When the camera opens (`startCamera`), the app picks a path:
 

@@ -202,6 +202,7 @@ def _asset_version():
         "templates/catalogue.html", "static/catalogue.css", "static/catalogue/app.js",
         "templates/scan.html", "static/catalogue/scan-page.js", "static/catalogue/scan.css",
         "static/catalogue/view.js", "static/catalogue/scanner.js", "static/catalogue/retail-code.js",
+        "static/catalogue/barcode-worker.js",
         "static/operations.css",
         "templates/index.html", "static/style.css", "static/scanner.js",
         "static/api.js", "static/config.js", "static/store.js", "static/lock.js",

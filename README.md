@@ -91,7 +91,10 @@ records. Verify restoration in an isolated database before a production migratio
 ## Scanner assets
 
 Quagga 1.10.2, Tesseract 5.1.1/core 5.1.1, English trained data 1.0.0 and ZXing
-0.21.3 are served locally. OCR worker, core and language paths are explicitly
+0.21.3 are served locally. The public scanner also uses the unmodified reader-only
+IIFE and binary from zxing-wasm 3.1.9 (MIT, ZXING-WASM-LICENSE.txt), including
+ZXing-C++ and its wrapper (Apache 2.0, ZXING-LICENSE.txt).
+OCR worker, core and language paths are explicitly
 local. Licenses and SHA-256 hashes are in `static/vendor/`. OCR assets load only
 when needed. CSP permits WebAssembly compilation without enabling arbitrary
 JavaScript eval. Test physical iPhone/Android devices before production rollout.
