@@ -7315,15 +7315,80 @@ def library_size():
     return jsonify(total=row["total"])
 
 
+@products_bp.route("/api/planograms/photo", methods=["GET", "POST", "DELETE"])
+def section_photo():
+    from auth import utc_now_iso
+    from domain import section_photos
+    from domain.layout import valid_aisle_name, MAX_LAYOUT_SECTIONS
+    from routes.layout import get_layout_row, _lock_layout_rows, _StaleStructureError
+
+    editing = request.method in ("POST", "DELETE")
+    if editing:
+        _, error = require_editor()
+        if error:
+            return error
+    if (request.content_length or 0) > 1_300_000:
+        return jsonify(error="Photo trop volumineuse."), 413
+    db = get_db()
+    aisle, side = request.args.get("aisle", ""), request.args.get("side")
+    number = request.args.get("section", 0, type=int)
+    if not valid_aisle_name(aisle) or side not in ("Gauche", "Droite") or not 1 <= number <= MAX_LAYOUT_SECTIONS:
+        return jsonify(error="Emplacement invalide."), 400
+    location = (aisle, side, number)
+    row = get_layout_row(db, aisle)
+    if not row:
+        return jsonify(error="Allée introuvable."), 404
+    try:
+        if editing:
+            _lock_layout_rows(db, [row])
+        sizes, key, placements = section_photos.snapshot(db, row, location)
+        record = db.execute("""SELECT markers,layout_key,jpeg,updated FROM section_photos
+            WHERE aisle=? AND side=? AND section=?""", (aisle,side,str(number))).fetchone()
+        version = record["updated"] if record else ""
+        if not editing:
+            # A search result may predate both the plan and its replacement photo.
+            target = [request.args.get(k) for k in ("product_id", "barcode", "shelf", "position")]
+            placement_current = "shelf" not in request.args or any(
+                [str(v) for v in placement] == target for placement in placements)
+            response = jsonify(sizes=sizes, key=key, version=version,
+                placement_current=placement_current,
+                stale=bool(record and record["layout_key"] != key),
+                markers=json.loads(record["markers"]) if record else [],
+                photo=section_photos.data_url(record["jpeg"]) if record else "")
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get("key") != key or body.get("version") != version:
+            return jsonify(error="La photo ou le plan a changé. Rouvrez la section."), 409
+        if request.method == "DELETE":
+            db.execute("DELETE FROM section_photos WHERE aisle=? AND side=? AND section=?",
+                       (aisle,side,str(number)))
+        else:
+            markers = section_photos.validate_markers(body.get("markers"))
+            if len(markers) != len(sizes):
+                return jsonify(error="Le nombre de tablettes diffère du plan."), 409
+            jpeg = section_photos.clean_photo(body.get("photo"))
+            section_photos.save(db, location, key, jpeg, markers, utc_now_iso())
+        db.commit()
+        return jsonify(success=True)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except _StaleStructureError:
+        return jsonify(error="La section a changé. Rouvrez le plan."), 409
+
+
 @products_bp.post("/api/planograms/section")
 def setup_section():
     from domain.section_setup import find_section
+    from domain import section_photos
     from domain.layout import valid_aisle_name, normalize_layout_config, MAX_LAYOUT_SECTIONS
     from routes.layout import get_layout_row, _lock_layout_rows, _StaleStructureError
 
     username, error = require_editor()
     if error:
         return error
+    if (request.content_length or 0) > 1_300_000:
+        return jsonify(error="Photo trop volumineuse."), 413
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify(error="Demande invalide."), 400
@@ -7334,7 +7399,8 @@ def setup_section():
         return jsonify(error="Vérifiez l’allée, le côté et la section."), 400
     db = get_db()
     try:
-        match = find_section(db, data.get("scans"))
+        markers = section_photos.validate_markers(data["markers"]) if "markers" in data else None
+        match = find_section(db, data.get("scans"), len(markers) if markers else None)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     if match["state"] != "matched":
@@ -7354,12 +7420,18 @@ def setup_section():
     if any(target["labels"][len(next_sizes):]):
         return jsonify(error="Des tablettes nommées seraient supprimées. Vérifiez le plan."), 409
     stamp = [aisle, side, number, match["source"], match["first"], match["last"],
-             data["scans"], row["modified_at"] if row else None, previous]
+             data["scans"], row["modified_at"] if row else None, previous, markers]
     preview = hashlib.sha256(json.dumps(stamp).encode()).hexdigest()
     confirm = data.get("confirm") is True
+    photo = None
     if confirm:
         if data.get("preview") != preview:
             return jsonify(error="Le plan ou les repères ont changé. Recalculez l’aperçu."), 409
+        if markers:
+            try:
+                photo = section_photos.clean_photo(data.get("photo"))
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
         try:
             if row:
                 _lock_layout_rows(db, [row])
@@ -7388,13 +7460,13 @@ def setup_section():
         "aisle": aisle, "side": side, "start_section": number,
         "tablette_start": match["first"], "tablette_end": match["last"],
         "products": match["products"], "plano": match["plano"],
-    }, username, initializing=True)
+    }, username, initializing=True, section_photo_data=(photo, markers) if photo else None)
     if isinstance(result, tuple):
         db.rollback()
     return result
 
 
-def _apply_planogram_import(data, username, initializing=False):
+def _apply_planogram_import(data, username, initializing=False, section_photo_data=None):
     aisle          = str(data.get("aisle", "")).strip()
     side           = str(data.get("side", "Droite")).strip()
     try:
@@ -7848,6 +7920,11 @@ def _apply_planogram_import(data, username, initializing=False):
 
     # Record this import in the planogram history.
     try:
+        if section_photo_data:
+            from domain import section_photos
+            location = (aisle, side, start_section)
+            _, layout_key, _ = section_photos.snapshot(db, get_layout_row(db, aisle), location)
+            section_photos.save(db, location, layout_key, *section_photo_data, now)
         plano = data.get("plano") if isinstance(data.get("plano"), dict) else {}
         store = str(data.get("store", "")).strip()[:120]
         db.execute(

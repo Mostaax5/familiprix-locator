@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Photo de section | {{ store_config.name }}</title>
+  <link rel="stylesheet" href="/static/catalogue/scan.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/workspace.css?v={{ asset_version }}">
+  <script defer src="/static/shelf-vision.js?v={{ asset_version }}"></script>
+  <script defer src="/static/section-photos.js?v={{ asset_version }}"></script>
+</head>
+{% macro icon(name) -%}<svg aria-hidden="true" class="icon"><use href="/static/vendor/controls.svg#{{ name }}"/></svg>{%- endmacro %}
+{% from '_shelf_photo.html' import shelf_photo_editor with context %}
+<body class="photo-test">
+  <header><div><a href="/">{{ icon('arrow-left') }} Catalogue</a><a href="/operations">{{ icon('map') }} Espace équipe</a></div></header>
+  <main>
+    <div class="heading"><div>
+      <span class="store">{{ store_config.name }}</span>
+      <h1>Repérage des tablettes</h1>
+    </div></div>
+    <p class="store">Essai sur cet appareil · Photo non envoyée, plan inchangé</p>
+    {{ shelf_photo_editor(local=true) }}
+  </main>
+</body>
+</html>

@@ -5,6 +5,7 @@
   const zooms = dialog.querySelectorAll('[data-factor]');
   const anchors = () => [...$('anchors').querySelectorAll('input')];
   let revision = 0, session = 0, readerId = 0, stop, proposal, receipt, uploading = false;
+  const photo = window.SectionPhotos.editor($('inputs').querySelector('.shelf-capture'), invalidate);
 
   function text(tag, value) {
     const node = document.createElement(tag);
@@ -18,7 +19,7 @@
   function invalidate() {
     revision++;
     proposal = receipt = null;
-    $('receipt').hidden = $('result').hidden = true;
+    $('receipt').hidden = $('result').hidden = $('correct').hidden = true;
     $('shelves').replaceChildren();
     $('summary').replaceChildren();
     status('');
@@ -154,6 +155,7 @@
   }
   function clearAnchors() {
     invalidate();
+    photo.clear();
     $('anchors').replaceChildren();
     anchor('Produit de la tablette du haut');
     anchor('Produit de la tablette du bas');
@@ -170,6 +172,9 @@
     summary.append(text('strong', 'Allée ' + request.aisle + ' · ' + sideDisplayLabel(request.side) + ' · Section ' + request.section),
       text('div', name + ' · PDF T' + data.first + ' à T' + data.last),
       text('div', sizes.length + ' tablettes · ' + total + ' positions · ' + data.products.length + ' produits'));
+    if (request.markers) {
+      summary.append(text('div','Photo et PDF : ' + sizes.length + ' tablettes. La photo sera enregistrée avec la section.'));
+    }
     if (data.previous.length && data.previous.join() !== sizes.join()) {
       summary.append(text('div','Section vide · Positions actuelles par tablette : ' + data.previous.join(', ') +
         '. Nouvelles positions : ' + sizes.join(', ') + '.'));
@@ -205,14 +210,21 @@
       return status('Indiquez le nom ou le numéro de l’allée.', 'warning');
     }
     if (!request.scans.every(Boolean)) return status('Complétez les repères.', 'warning');
+    if (photo.busy()) return status('Analyse de la photo en cours…');
+    if (photo.image()) {
+      if (photo.markers().length < 2) return status('Vérifiez les lignes de la photo ou retirez-la.', 'warning');
+      request.markers = photo.markers();
+    }
     if (dirtyLayoutAisles.has(request.aisle)) return status('Attendez la sauvegarde du plan.', 'warning');
     status('Recherche dans les planogrammes…');
     try {
       const data = await submit(request);
       if (revision !== id) return;
       if (data.state !== 'matched') {
-        status(data.message, 'warning');
-        $('status').scrollIntoView({block:'nearest'});
+        const mismatch = data.state === 'mismatch';
+        $('correct').hidden = !mismatch;
+        status(data.message + (mismatch ? ' Le plan reste inchangé.' : ''), 'warning');
+        $(mismatch ? 'correct' : 'status').scrollIntoView({block:'nearest'});
         return;
       }
       status('');
@@ -231,7 +243,7 @@
     $('inputs').disabled = $('upload').disabled = $('confirm').disabled = true;
     status('Enregistrement…');
     try {
-      const data = await submit({...request, confirm:true});
+      const data = await submit({...request, confirm:true, photo:photo.image() || undefined});
       if (session !== id) return;
       const {aisle, side, section} = request;
       applyPlanogramImportResult(aisle,side,data);
@@ -254,6 +266,7 @@
   }
   function reset() {
     session++;
+    window.SectionPhotos.close();
     closeCamera();
     clearAnchors();
     uploading = $('inputs').disabled = $('upload').disabled = $('confirm').disabled = false;
@@ -275,6 +288,7 @@
   window.addEventListener('pagehide', closeCamera);
   $('more').onclick = () => { invalidate(); anchor('Autre produit de la section',true); };
   $('preview').onclick = preview;
+  $('correct').onclick = () => $('inputs').querySelector('.shelf-capture').scrollIntoView({block:'start'});
   $('confirm').onclick = confirmSection;
   $('next').onclick = () => {
     $('section').value = String(receipt.section + 1);

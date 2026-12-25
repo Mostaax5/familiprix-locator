@@ -19,6 +19,10 @@ def ensure_schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS planogram_anchors (
         gtin TEXT NOT NULL, digest TEXT NOT NULL REFERENCES planogram_library(digest),
         shelf INTEGER NOT NULL, PRIMARY KEY(gtin,digest,shelf))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS section_photos (
+        aisle TEXT NOT NULL REFERENCES aisle_layouts(aisle) ON DELETE CASCADE ON UPDATE CASCADE,
+        side TEXT NOT NULL, section TEXT NOT NULL, jpeg BYTEA NOT NULL, markers TEXT NOT NULL,
+        layout_key TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(aisle,side,section))""")
 
 
 def package(value):
@@ -45,7 +49,7 @@ def index_planogram(db, products, metadata):
     return {"success": True, "duplicate": not added, "count": len(rows)}
 
 
-def find_section(db, scans):
+def find_section(db, scans, shelf_count=None):
     if not isinstance(scans, list) or not 2 <= len(scans) <= 10:
         raise ValueError("Scannez un produit en haut et un en bas de la section.")
     codes = [package(value) for value in scans]
@@ -61,6 +65,7 @@ def find_section(db, scans):
     # A repeated anchor can make even one PDF ambiguous.
     match = None
     too_tall = False
+    spans = set()
     for digest, shelves in hits.items():
         if len(shelves) != len(codes):
             continue
@@ -79,10 +84,18 @@ def find_section(db, scans):
             end = bisect_right(bottoms, top + MAX_SECTION_SPAN - 1)
             too_tall |= start < len(bottoms) and start >= end
             for bottom in bottoms[start:end]:
+                span = bottom-top+1
+                spans.add(span)
+                if shelf_count is not None and span != shelf_count:
+                    continue
                 if match:
                     return {"state": "ambiguous", "message":
                             "Plusieurs correspondances. Scannez un autre produit de cette section ou changez un des deux repères."}
                 match = digest, top, bottom
+    if not match and spans:
+        options = " ou ".join(str(n) for n in sorted(spans))
+        return {"state": "mismatch", "message":
+                f"Photo : {shelf_count} tablettes. PDF : {options}. Vérifiez les lignes et les produits du haut et du bas."}
     if not match and too_tall:
         raise ValueError("Plus de 20 tablettes entre ces repères. Vérifiez qu’ils sont dans la même section.")
     if not match:

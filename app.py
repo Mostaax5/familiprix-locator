@@ -204,6 +204,8 @@ def _asset_version():
         "static/catalogue/view.js", "static/catalogue/scanner.js", "static/catalogue/retail-code.js",
         "static/catalogue/barcode-worker.js",
         "static/operations.css",
+        "templates/shelf_test.html", "templates/_shelf_photo.html", "static/section-setup.js",
+        "static/shelf-vision.js", "static/section-photos.js",
         "templates/index.html", "static/style.css", "static/scanner.js",
         "static/api.js", "static/config.js", "static/store.js", "static/lock.js",
         "static/search.js", "static/gist-ui.js", "static/ai-ui.js",
@@ -235,6 +237,11 @@ def operations():
 @app.get("/scan")
 def scan():
     return render_template("scan.html", asset_version=ASSET_VERSION, store_config=configured_store())
+
+
+@app.get("/photo-section")
+def shelf_photo_test():
+    return render_template("shelf_test.html", asset_version=ASSET_VERSION, store_config=configured_store())
 
 
 @app.route("/livez")

@@ -1238,6 +1238,7 @@ function productLocation(p) {
   const parts = [`Allée ${esc(p.aisle)}`, esc(sideStaffLabel(p.side)),
     `Section ${esc(p.section || '1')}`, `Tablette ${esc(p.shelf)}`, `Pos. ${esc(p.position)}`];
   return `<div class="location">${parts.map(part=>'<span>'+part+'</span>').join('')}
+    ${window.SectionPhotos?.button(p) || ''}
     ${p.in_stock === 0 ? '<strong class="stock-alert">En rupture</strong>' : ''}</div>`;
 }
 
@@ -3080,6 +3081,7 @@ function renderSection(aisle, side, sectionIndex, section) {
         <button class="btn btn-outline btn-inline" style="font-size:12px" onclick="addShelf('${jsq(aisle)}','${jsq(side)}',${sectionIndex})">➕ Tablette</button>
         <button class="btn btn-outline btn-inline" style="font-size:12px" onclick="addAccrocheToSection('${jsq(aisle)}','${jsq(side)}',${sectionIndex})">📎 Accroche</button>
         <button class="btn btn-outline btn-inline" style="font-size:12px" onclick="startScanFromSection('${jsq(aisle)}','${jsq(side)}',${sectionIndex})">▶ Scanner ici</button>
+        ${window.SectionPhotos?.button({aisle,side,section:sectionIndex+1}) || ''}
       </div>
       <div style="display:flex;gap:6px;margin-bottom:10px;align-items:center;flex-wrap:wrap">
         <button class="btn btn-outline btn-inline" style="font-size:13px;padding:6px 14px" onclick="moveSection('${jsq(aisle)}','${jsq(side)}',${sectionIndex},-1)">↑ Monter</button>

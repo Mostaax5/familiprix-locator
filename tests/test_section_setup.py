@@ -1,7 +1,9 @@
+import base64
 import io
 import json
 
 from flask import Flask
+from PIL import Image
 import pytest
 
 import database
@@ -162,3 +164,80 @@ def test_failure_rolls_back_new_aisle(client):
     assert not db.execute('SELECT * FROM aisle_layouts').fetchall()
     assert not db.execute('SELECT * FROM products').fetchall()
     db.close()
+
+
+PHOTO = '/api/planograms/photo?aisle=3&side=Gauche&section=2'
+
+
+def photo(colour='teal'):
+    raw = io.BytesIO()
+    Image.new('RGB', (300,400), colour).save(raw,format='JPEG',exif=b'Exif\0\0private')
+    return 'data:image/jpeg;base64,' + base64.b64encode(raw.getvalue()).decode()
+
+
+def test_photo_resolves_span_not_product_identity(client):
+    second = rows()
+    second[3]['tablette'] = 10
+    second[4]['tablette'] = 9
+    seed(rows(),second)
+    assert client.post(URL,json=REQUEST).json['state']=='ambiguous'
+    assert client.post(URL,json=dict(REQUEST,markers=[400,900])).json['state']=='mismatch'
+    request = dict(REQUEST, markers=[300,600,900])
+    preview = client.post(URL,json=request).json
+    assert preview['last']==9
+    commit = dict(request,confirm=True,preview=preview['preview'],photo=photo())
+    assert client.post(URL,json=dict(commit,markers=[300,601,900])).status_code==409
+    assert client.post(URL,json=dict(commit,photo='bad')).status_code==400
+    assert client.get(PHOTO).status_code==404
+    assert client.post(URL,json=commit).status_code==200
+    response = client.get(PHOTO)
+    assert 'no-store' in response.headers['Cache-Control']
+    record = response.json
+    assert record['markers']==request['markers'] and not record['stale']
+    db = database.connect_db()
+    pid = db.execute('SELECT id FROM products WHERE barcode=?', (TOP,)).fetchone()['id']
+    db.close()
+    target = PHOTO + f'&shelf=1&position=2&product_id={pid}&barcode={TOP}'
+    assert client.get(target).json['placement_current']
+    assert not client.get(target.replace(TOP, MID)).json['placement_current']
+    assert not client.get(target.replace('position=2','position=1')).json['placement_current']
+    assert not client.get(target.replace(f'product_id={pid}', 'product_id=old')).json['placement_current']
+    decoded = base64.b64decode(record['photo'].split(',')[1])
+    assert b'private' not in decoded
+    assert Image.open(io.BytesIO(decoded)).size==(300,400)
+    assert client.get(PHOTO.replace('Gauche','Droite')).status_code==400
+    client.application.config['AUTH_TEST_BYPASS']=False
+    assert client.get(PHOTO).status_code==401
+    assert client.delete(PHOTO,json=record).status_code==401
+
+
+def test_photo_does_not_break_ties_or_override_missing_products(client):
+    seed(rows(),rows(OTHER))
+    query = dict(REQUEST,markers=[100,500,800])
+    assert client.post(URL,json=query).json['state']=='ambiguous'
+    assert client.post(URL,json=dict(query,scans=[LOWER,TOP])).json['state']=='none'
+    for markers in [[],[1],[0,900],[600,590],[10,11],[20,1001],[True,600],['10',600],list(range(10,220,10))]:
+        assert client.post(URL,json=dict(REQUEST,markers=markers)).status_code==400
+
+
+def test_section_photo_replacement_stale_delete(client):
+    seed(rows())
+    preview = client.post(URL,json=REQUEST).json
+    assert client.post(URL,json=dict(REQUEST,preview=preview['preview'],confirm=True)).status_code==200
+    record = client.get(PHOTO).json
+    assert record['photo']==''
+    body = dict(record,markers=[300,600,930],photo=photo())
+    assert client.post(PHOTO,json=dict(body,markers=[300,920])).status_code==409
+    assert client.post(PHOTO,json=body).status_code==200
+    assert client.post(PHOTO,json=body).status_code==409
+    record = client.get(PHOTO).json
+    assert client.post(PHOTO,json=dict(record,photo=photo('red'))).status_code==200
+    db = database.connect_db()
+    db.execute("UPDATE products SET position='1' WHERE shelf='1'")
+    db.commit()
+    db.close()
+    assert client.delete(PHOTO,json=record).status_code==409
+    stale = client.get(PHOTO).json
+    assert stale['stale'] and stale['photo'] != record['photo']
+    assert client.delete(PHOTO,json=stale).status_code==200
+    assert not client.get(PHOTO).json['photo']

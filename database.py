@@ -319,7 +319,6 @@ def init_db():
         from jobs import ensure_schema
         ensure_schema(db)
         from domain import section_setup
-        section_setup.ensure_schema(db)
         db.execute("CREATE TABLE IF NOT EXISTS scan_package_photos (gtin TEXT PRIMARY KEY, jpeg BYTEA NOT NULL)")
         db.commit()
         if db.backend == "postgres":
@@ -339,6 +338,7 @@ def init_db():
                 )
                 if not (schema_is_current or can_bootstrap_version):
                     init_postgres_db(db)
+                section_setup.ensure_schema(db)
                 _set_postgres_schema_version(db)
                 db.commit()
                 _POSTGRES_PRODUCT_SCHEMA_READY = True
@@ -349,6 +349,7 @@ def init_db():
             print("Base de données partagee prete : PostgreSQL")
         else:
             init_sqlite_db(db)
+            section_setup.ensure_schema(db)
             print(f"Base de données prete : {DB_PATH}")
             db.commit()
         ensure_best_effort_unique_indexes(db)

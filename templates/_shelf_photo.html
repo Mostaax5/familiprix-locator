@@ -1,0 +1,20 @@
+{% macro shelf_photo_editor(local=false) -%}
+<div class="shelf-capture">
+  <div class="photo-actions">
+    <button type="button" class="back-link" data-take>{{ icon('camera') }} Photo de la section</button>
+    <button type="button" class="tool-icon" data-pick title="Choisir une photo" aria-label="Choisir une photo">{{ icon('image-up') }}</button>
+    <button type="button" class="tool-icon" data-remove hidden title="Retirer la photo" aria-label="Retirer la photo">{{ icon('x') }}</button>
+    <input type="file" hidden accept="image/*" capture="environment">
+    <input type="file" hidden accept="image/*">
+  </div>
+  <div class="small" role="status" data-state></div>
+  <div data-review hidden>
+    <div class="shelf-image"><img alt="Section photographiée"><div class="shelf-lines"></div></div>
+    <div class="photo-actions">
+      <button type="button" class="back-link" data-plus>{{ icon('plus') }} Tablette</button>
+      <button type="button" class="back-link" data-again>{{ icon('rotate-cw') }} Redétecter</button>
+    </div>
+    <div class="small">{% if not local %}Photo réservée à l’équipe. {% endif %}Aucun client ni renseignement personnel.</div>
+  </div>
+</div>
+{%- endmacro %}

@@ -368,6 +368,8 @@
         <label>Côté<select id="setup-side"><option value="Gauche">Côté A</option><option value="Droite">Côté B</option></select></label>
         <label>Section<input id="setup-section" type="number" inputmode="numeric" min="1" max="200" value="1"></label>
       </div>
+      {% from '_shelf_photo.html' import shelf_photo_editor with context %}
+      {{ shelf_photo_editor() }}
       <div id="setup-anchors"></div>
       <template id="setup-anchor">
         <div class="setup-anchor">
@@ -382,6 +384,7 @@
       </div>
     </fieldset>
     <div id="setup-status" role="status"></div>
+    <button id="setup-correct" type="button" class="back-link" hidden>{{ icon('camera') }} Vérifier les lignes</button>
     <div id="setup-result" hidden>
       <div id="setup-summary"></div>
       <div id="setup-shelves"></div>
@@ -746,6 +749,27 @@
   </div>
 </div>
 
+<dialog id="section-photo-dialog" aria-labelledby="section-photo-title">
+  <div class="photo-actions">
+    <strong id="section-photo-title"></strong>
+    <button type="button" class="tool-icon" data-close title="Fermer" aria-label="Fermer">{{ icon('x') }}</button>
+  </div>
+  <div data-message role="status"></div>
+  <div class="photo-compare">
+    <div data-original hidden>
+      <div class="small" data-date></div>
+      <div class="shelf-image"><img alt="Photo enregistrée de la section"><div class="shelf-lines"></div></div>
+    </div>
+    <fieldset hidden>
+      {{ shelf_photo_editor() }}
+      <p data-differences></p>
+      <div class="photo-actions">
+        <button type="button" class="btn btn-inline" data-save disabled>Enregistrer la photo</button>
+        <button type="button" class="back-link" data-delete hidden>Supprimer la photo</button>
+      </div>
+    </fieldset>
+  </div>
+</dialog>
 <dialog id="employeeManagerDialog" class="employee-dialog" aria-labelledby="employeeManagerTitle">
   <h2 id="employeeManagerTitle">Équipe du magasin</h2>
   <p>Chaque employé utilise son propre compte. Désactiver un compte ferme ses sessions.</p>
@@ -789,6 +813,8 @@
 <script src="/static/scan-ui.js{{ asset_q }}"></script>
 <script src="/static/expiry-ui.js{{ asset_q }}"></script>
 <script src="/static/layout-ui.js{{ asset_q }}"></script>
+<script src="/static/shelf-vision.js{{ asset_q }}"></script>
+<script src="/static/section-photos.js{{ asset_q }}"></script>
 <script src="/static/section-setup.js{{ asset_q }}"></script>
 <script src="/static/main.js{{ asset_q }}"></script>
 
