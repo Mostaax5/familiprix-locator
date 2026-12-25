@@ -14,9 +14,7 @@ const state = {
   auth: null,
   interpreted: false,
 };
-let inputTimer,
-  stopScanner = () => {},
-  scanGeneration = 0;
+let inputTimer;
 let detailSequence = 0;
 
 async function api(url, { signal, ...options } = {}) {
@@ -260,34 +258,8 @@ async function boot() {
     .forEach((b) =>
       b.addEventListener("click", () => $(b.dataset.close).close()),
     );
-  $("scanner").addEventListener("close", () => {
-    ++scanGeneration;
-    stopScanner();
-  });
-  $("scan-open").addEventListener("click", async () => {
-    const generation = ++scanGeneration;
-    $("scanner").showModal();
-    $("scan-status").textContent = "Préparation de la caméra…";
-    const { startScanner } = await import("./scanner.js");
-    if (generation !== scanGeneration) return;
-    const stop = await startScanner(
-      $("scan-video"),
-      (code) => {
-        if (generation !== scanGeneration) return;
-        $("query").value = code;
-        $("scanner").close();
-        search();
-      },
-      (text) => {
-        if (generation === scanGeneration) $("scan-status").textContent = text;
-      },
-    );
-    if (generation !== scanGeneration) stop();
-    else stopScanner = stop;
-  });
+  $("scan-open").addEventListener("click", () => location.assign("/scan?camera=1"));
   window.addEventListener("pagehide", () => {
-    ++scanGeneration;
-    stopScanner();
     state.controller?.abort();
   });
   window.addEventListener("offline", () => {
@@ -324,6 +296,7 @@ async function boot() {
     $("aisle").value = params.get("aisle") || "";
   } catch {
     $("catalogue-count").textContent = "Catalogue indisponible";
+    $("connection").textContent = "Scanner accessible";
   }
   await authPromise;
   await search();

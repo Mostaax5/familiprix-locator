@@ -25,7 +25,7 @@ from catalogue.vocabulary import readable_label
     ('200' + ' ' * 100_000 + 'MG', '200 mg'),
     ('200' + ' ' * 100_000 + 'X', '200 X'),
     ('200 MGX ' * 10_000, ('200 MGX ' * 10_000).strip()),
-])
+], ids=['compact', 'newline', 'nbsp', 'mixed', 'suffix', 'bare', 'long-space', 'long-invalid', 'repeated'])
 def test_readable_units_preserve_labels_with_adversarial_whitespace(label, expected):
     assert readable_label(label) == expected
 

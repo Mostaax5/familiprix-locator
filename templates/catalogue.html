@@ -27,6 +27,7 @@
         <button class="scan-button" type="button" id="scan-open" aria-label="Scanner un code-barres"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M7 7v10m3-10v10m4-10v10m3-10v10" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
         <button class="primary search-submit" type="submit">Trouver <span aria-hidden="true">→</span></button>
       </form>
+      <a class="scan-link" href="/scan"><svg width="22" height="22" aria-hidden="true"><use href="/static/vendor/controls.svg#scan-barcode"/></svg>Scanner ou ajouter un produit</a>
       <div class="hero-foot"><span id="catalogue-count">Chargement du catalogue…</span><span class="connection" id="connection">Catalogue du magasin</span></div>
     </section>
 
@@ -50,6 +51,5 @@
   <div id="compare-bar" class="compare-bar" hidden><span id="compare-count"></span><button id="compare-open" type="button" class="primary">Comparer</button><button id="compare-clear" type="button" class="text-button">Effacer</button></div>
   <dialog id="detail" class="detail-dialog"><div class="dialog-top"><span>FICHE PRODUIT</span><button type="button" class="icon-button" data-close="detail" aria-label="Fermer la fiche">×</button></div><div id="detail-content"></div></dialog>
   <dialog id="comparison" class="comparison-dialog"><div class="dialog-top"><span>COMPARER LES FORMATS</span><button type="button" class="icon-button" data-close="comparison" aria-label="Fermer la comparaison">×</button></div><div id="comparison-content"></div><p class="subtle">La comparaison présente les faits du catalogue. Elle ne signifie pas que ces produits sont équivalents ou interchangeables.</p></dialog>
-  <dialog id="scanner" class="scanner-dialog"><div class="dialog-top"><span>SCANNER UN PRODUIT</span><button type="button" class="icon-button" data-close="scanner" aria-label="Fermer le scanner">×</button></div><video id="scan-video" playsinline muted></video><p id="scan-status" role="status">Préparation de la caméra…</p><p class="subtle">Vous pouvez aussi saisir le code dans la recherche ou utiliser un lecteur USB/Bluetooth.</p></dialog>
 </body>
 </html>

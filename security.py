@@ -58,8 +58,10 @@ _PUBLIC_API_GET_PATHS = {
     "/api/catalogue/search",
     "/api/catalogue/summary",
     "/api/catalogue/item",
+    "/api/scan/sources",
 }
 _PUBLIC_API_GET_PREFIXES = (
+    "/api/scan/photos/",
     "/api/products/barcode/",
     "/api/products/lookup/",
     "/api/client/help/documented/",

@@ -35,6 +35,7 @@ from routes.regulatory import (
 )
 from routes.expiry import expiry_bp
 from routes.catalogue import catalogue_bp
+from routes.scan import scan_bp
 from observability import maybe_log_operational_warning, record_request
 from semantic_search import (
     maybe_resume_semantic_product_index,
@@ -151,6 +152,7 @@ app.register_blueprint(regulatory_bp)
 app.register_blueprint(expiry_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(catalogue_bp)
+app.register_blueprint(scan_bp)
 
 
 _PRODUCT_DATA_BLUEPRINTS = {
@@ -198,7 +200,8 @@ def _asset_version():
         return render_commit[:12]
     tracked_assets = (
         "templates/catalogue.html", "static/catalogue.css", "static/catalogue/app.js",
-        "static/catalogue/view.js", "static/catalogue/scanner.js",
+        "templates/scan.html", "static/catalogue/scan-page.js", "static/catalogue/scan.css",
+        "static/catalogue/view.js", "static/catalogue/scanner.js", "static/catalogue/retail-code.js",
         "static/operations.css",
         "templates/index.html", "static/style.css", "static/scanner.js",
         "static/api.js", "static/config.js", "static/store.js", "static/lock.js",
@@ -226,6 +229,11 @@ def index():
 @app.route("/operations")
 def operations():
     return render_template("index.html", asset_version=ASSET_VERSION, store_config=configured_store())
+
+
+@app.get("/scan")
+def scan():
+    return render_template("scan.html", asset_version=ASSET_VERSION, store_config=configured_store())
 
 
 @app.route("/livez")
@@ -386,7 +394,7 @@ def add_security_headers(response):
             else "no-store, max-age=0"
         )
         response.vary.add("Cookie")
-    elif path in {"/", "/operations", "/service-worker.js"} or path.startswith('/static/catalogue/'):
+    elif path in {"/", "/operations", "/scan", "/service-worker.js"} or path.startswith('/static/catalogue/'):
         response.headers["Cache-Control"] = "no-cache, max-age=0, must-revalidate"
     if path.startswith("/api/") and response.status_code == 401:
         response.headers.setdefault("Clear-Site-Data", '"cache"')

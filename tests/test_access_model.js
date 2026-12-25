@@ -94,7 +94,7 @@ async function run() {
   assert.strictEqual(elements.get('lockModal').style.display, 'none', 'public startup must stay modal-free');
   assert.strictEqual(elements.get('tabBtn-search').textContent, 'Accueil');
   assert.strictEqual(elements.get('tabBtn-client').textContent, 'Trouver');
-  assert(elements.get('tabBtn-scan').textContent.endsWith('🔒'));
+  assert.strictEqual(elements.get('tabBtn-scan').textContent, 'Scan');
   assert(elements.get('tabBtn-add').textContent.endsWith('🔒'));
 
   lock.showLockModal('scan');
@@ -118,7 +118,7 @@ async function run() {
   await lock.lockApp();
   assert.strictEqual(alerts.length, 1);
   assert.strictEqual(lock.isUnlocked(), false);
-  assert(elements.get('tabBtn-scan').textContent.endsWith('🔒'));
+  assert.strictEqual(elements.get('tabBtn-scan').textContent, 'Scan');
   assert(protectedResetCount >= 2, 'protected drafts should be reset without clearing public access');
   console.log('access model tests passed');
 }

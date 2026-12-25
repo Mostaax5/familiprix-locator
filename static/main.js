@@ -435,6 +435,11 @@ async function bootApp() {
   updateNetworkStatus();
   updateLockUi();
   await initializeAuth();
+  if (window.location.hash === '#placement') {
+    window.history.replaceState(null, '', '/operations');
+    if (isUnlocked()) localStorage.setItem(STORAGE_KEYS.activeTab, 'scan');
+    else showLockModal('scan');
+  }
   _appLoadPromise = _loadAppData().then(() => {
     _appDataLoaded = true;
     return true;
@@ -443,13 +448,6 @@ async function bootApp() {
 }
 
 bootApp();
-// Scanner code is large and comes from a CDN. Warm it only after the browser is
-// idle so it cannot compete with the plan snapshot, search, or first interaction.
-if ('requestIdleCallback' in window) {
-  window.requestIdleCallback(() => ensureQuaggaLoaded(), {timeout: 5000});
-} else {
-  window.setTimeout(() => ensureQuaggaLoaded(), 3000);
-}
 
 // Enforce session expiry even with no navigation: every 30s, if the session has
 // expired while the user sits on a locked tab, re-lock the UI and leave the tab.

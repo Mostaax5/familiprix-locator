@@ -815,12 +815,12 @@ def collect_structured_products(value, bucket):
 
 def structured_product_matches_barcode(product, barcode_candidates):
     product_codes = []
-    for key in ["gtin", "gtin8", "gtin12", "gtin13", "gtin14", "upc"]:
+    for key in ["gtin", "gtin8", "gtin12", "gtin13", "gtin14", "upc", "ean", "barcode"]:
         value = product.get(key, "")
         cleaned = str(value).strip() if isinstance(value, (str, int)) else ""
         if re.fullmatch(r"[0-9]{8}|[0-9]{12,14}", cleaned):
             product_codes.append(cleaned)
-    if not product_codes:
+    if not product_codes or len({gtin_identity_key(code) for code in product_codes}) != 1:
         return False
     expanded_codes = set()
     for code in product_codes:
@@ -845,6 +845,8 @@ def extract_structured_brand(value):
 
 
 def extract_structured_image(value):
+    if isinstance(value, dict):
+        return extract_structured_image(value.get("contentUrl") or value.get("url"))
     if isinstance(value, list):
         for item in value:
             result = extract_structured_image(item)
@@ -938,7 +940,7 @@ def find_familiprix_product_url(html, final_url, barcode_candidates):
     if "/p/" in final_url and page_mentions_barcode(html, barcode_candidates):
         return final_url
     product_links = re.findall(r'href="([^"]+/p/[0-9]{6,}[^"]*)"', html)
-    for link in product_links:
+    for link in list(dict.fromkeys(product_links))[:4]:
         absolute = normalize_familiprix_url(link)
         product_html, product_url = fetch_text(absolute)
         if product_html and page_mentions_barcode(product_html, barcode_candidates):
@@ -966,6 +968,8 @@ def parse_familiprix_product_page(html, url, barcode, barcode_candidates=None,
         return None
     title = sanitize_title(clean_html_text(entity.get("name", "")), "Familiprix")
     page_code = first_regex(str(url or ""), [r"/p/0*([0-9]+)(?:[/?#]|$)"])
+    if product_code and page_code and _familiprix_code_key(product_code) != _familiprix_code_key(page_code):
+        return None
     entity_code = str(entity.get("product_code", "") or "")
     if page_code and entity_code and _familiprix_code_key(page_code) != _familiprix_code_key(entity_code):
         return None
@@ -1187,8 +1191,8 @@ def lookup_upcitemdb(barcode):
     if not items:
         return None
     item = next((entry for entry in items if isinstance(entry, dict) and
-                 any(gtin_identity_key(entry.get(field, "")) == gtin_identity_key(digits)
-                     for field in ("upc", "ean", "gtin"))), None)
+                 {gtin_identity_key(entry[field]) for field in ("upc", "ean", "gtin")
+                  if entry.get(field)} == {gtin_identity_key(digits)}), None)
     if item is None:
         return None
     name = str(item.get("title", "")).strip()

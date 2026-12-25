@@ -68,7 +68,7 @@ function updateLockUi() {
   };
   for (const [tab, label] of Object.entries(labels)) {
     const button = document.getElementById(`tabBtn-${tab}`);
-    const protectedTab = LOCKED_TABS.has(tab) && !unlocked;
+    const protectedTab = tab !== 'scan' && LOCKED_TABS.has(tab) && !unlocked;
     if (button?.dataset) {
       const symbol = {search:'store', client:'search', expiry:'calendar-days', scan:'scan-barcode', add:'map'}[tab];
       if (button.dataset.locked !== String(protectedTab)) {
@@ -76,7 +76,7 @@ function updateLockUi() {
         button.innerHTML = uiIcon(symbol) + '<span>' + label + (protectedTab ? uiIcon('lock') : '') + '</span>';
         button.setAttribute('aria-label', label + (protectedTab ? ', accès protégé' : ''));
       }
-    } else if (button) button.textContent = `${label}${LOCKED_TABS.has(tab) && !unlocked ? ' 🔒' : ''}`;
+    } else if (button) button.textContent = `${label}${protectedTab ? ' 🔒' : ''}`;
   }
   const lockButton = document.getElementById('lockButton');
   if (lockButton) {

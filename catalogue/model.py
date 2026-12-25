@@ -110,6 +110,9 @@ def build_item(key, rows, evidence, reference_rows=(), source_records=()):
             attributes[field] = sorted(values)
     concepts = concept_ids(' '.join([title, *names, facts.get('category', {}).get('value', '')]))
     image = safe_url(facts.get('image_url', {}).get('value'))
+    if (re.fullmatch(r'gtin:[0-9]{14}', key) and
+            facts.get('image_url', {}).get('value') == f'/api/scan/photos/{key[5:]}.jpg'):
+        image = facts['image_url']['value']
     facts.pop('image_url', None)
     # Narrative is available only in details, never used as identity/search data.
     description = facts.pop('description', None)

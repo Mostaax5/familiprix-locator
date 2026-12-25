@@ -1,7 +1,9 @@
 """Versioned catalogue APIs with bounded payloads and no network on search."""
+import json
 from flask import Blueprint, jsonify, request
 from database import get_db
 from catalogue.service import get_index
+from catalogue.repository import VERSION
 from catalogue.assistant import interpret, provider
 from catalogue.search import query_plan
 from catalogue.vocabulary import tokens
@@ -34,7 +36,22 @@ def summary():
 
 @catalogue_bp.get('/api/catalogue/item')
 def item():
-    doc = get_index(get_db()).docs.get(request.args.get('key', '')[:150])
+    key = request.args.get('key', '')[:150]
+    db = get_db()
+    # Read a single projected package even during index warm-up. The revision
+    # and document must be observed together, including an exact miss.
+    try:
+        row = db.execute('''SELECT i.document FROM catalogue_state s
+            LEFT JOIN catalogue_items i ON i.product_key=?
+            WHERE s.id=1 AND s.model_version=? AND s.revision=s.projected_revision''',
+            (key, VERSION)).fetchone()
+    except Exception:
+        db.rollback()  # first use, before the projection tables exist
+        row = None
+    if row:
+        doc = json.loads(row['document']) if row['document'] else None
+    else:
+        doc = get_index(db).docs.get(key)
     return jsonify(doc) if doc else (jsonify(error='Produit introuvable.'), 404)
 
 

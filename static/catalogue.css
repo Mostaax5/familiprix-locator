@@ -191,6 +191,15 @@ h1 span {
   background: none;
   color: var(--brand);
 }
+.scan-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  gap: 9px;
+  color: var(--brand);
+  text-decoration: none;
+  font-weight: 650;
+}
 .primary {
   border: 0;
   background: var(--brand);

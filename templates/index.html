@@ -54,7 +54,7 @@
   <button class="tab active" id="tabBtn-search" onclick="switchTab('search')">Accueil</button>
   <button class="tab" id="tabBtn-client" onclick="window.location.assign('/')">Trouver</button>
   <button class="tab" id="tabBtn-expiry" onclick="switchTab('expiry')">Dates 🔒</button>
-  <button class="tab" id="tabBtn-scan" onclick="switchTab('scan')">Scan 🔒</button>
+  <button class="tab" id="tabBtn-scan" onclick="window.location.assign('/scan')">Scan</button>
   <button class="tab" id="tabBtn-add" onclick="switchTab('add')">Plan 🔒</button>
 </div>
 </header>
@@ -719,6 +719,7 @@
 </dialog>
 
 <script src="/static/vendor/zxing-library-0.21.3.min.js{{ asset_q }}"></script>
+<script src="/static/catalogue/retail-code.js{{ asset_q }}"></script>
 <script src="/static/scanner.js{{ asset_q }}"></script>
 <script src="/static/api.js{{ asset_q }}"></script>
 <script src="/static/config.js{{ asset_q }}"></script>

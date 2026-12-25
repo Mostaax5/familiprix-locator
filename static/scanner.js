@@ -191,7 +191,7 @@ async function openCameraStream() {
   // Older Android WebViews and some vendor browsers do not expose
   // BarcodeDetector. ZXing is bundled with the app, so use it immediately
   // instead of waiting for a third-party script before opening the camera.
-  if (isAndroidBrowser() && window.ZXing) {
+  if (window.ZXing) {
     try {
       video.style.display = 'block';
       if (reader) { reader.style.display = 'none'; reader.innerHTML = ''; }
@@ -266,7 +266,8 @@ async function startNativeScan(video, status, button, reader) {
   } catch (_) {}
   const want = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
   const formats = want.filter(f => supported.includes(f));
-  const detector = formats.length ? new BarcodeDetector({formats}) : new BarcodeDetector();
+  if (!formats.length) throw new Error('Retail formats unavailable');
+  const detector = new BarcodeDetector({formats});
 
   const stream = await openEnvironmentCamera(1920, 1080);
   scannerStream = stream;
@@ -294,16 +295,16 @@ async function startNativeScan(video, status, button, reader) {
   bumpCameraActivity();   // start the idle-release countdown
   updateDeviceSupport();
   const loop = async () => {
-    if (!nativeScanActive) return;
+    if (!nativeScanActive || stream !== scannerStream) return;
     if (!scanPaused && video.readyState >= 2) {
       try {
         const barcodes = await detector.detect(video);
-        for (const bc of barcodes) {
-          if (validateRetailBarcode(bc.rawValue)) {
-            // Native hardware decode — trustworthy, accept on first read (instant)
-            await onDecodedCode(bc.rawValue, true);
-          }
-        }
+        if (!nativeScanActive || stream !== scannerStream) return;
+        const codes = new Set(barcodes.map(bc => window.RetailCode
+          ? window.RetailCode.parse(bc.rawValue, bc.format)
+          : validateRetailBarcode(bc.rawValue) ? bc.rawValue : '').filter(Boolean));
+        if (!scanPaused && codes.size === 1) onDecodedCode([...codes][0], true);
+        if (codes.size > 1) status.textContent = 'Cadrez un seul code-barres';
       } catch (_) {}
     }
     nativeScanFrame = requestAnimationFrame(loop);
@@ -351,7 +352,7 @@ async function startNativeZxingAssist(video) {
     );
     try {
       const result = decodeZxingCanvas(zxingReader, canvas);
-      const code = String(result?.getText?.() || '').trim();
+      const code = window.RetailCode ? window.RetailCode.zxing(result) : String(result?.getText?.() || '').trim();
       if (validateRetailBarcode(code)) {
         _dbg.zRead = code + ' ✓';
         _renderDbg();
@@ -536,7 +537,7 @@ function decodeZxingCanvas(reader, canvas) {
   const source = new ZXing.HTMLCanvasElementLuminanceSource(canvas);
   const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
   try {
-    return reader.decode(bitmap);
+    return reader.decodeWithState ? reader.decodeWithState(bitmap) : reader.decode(bitmap);
   } finally {
     try { reader.reset(); } catch (_) {}
   }
@@ -732,9 +733,8 @@ async function startZXingLiveScan(video, status, button) {
     ctx.drawImage(video, cx, cy, cw, ch, 0, 0, ow, oh);
     try {
       const result = decodeZxingCanvas(zxingReader, scanCanvas);
-      if (result && validateRetailBarcode(result.getText())) {
-        onDecodedCode(result.getText(), true);
-      }
+      const code = window.RetailCode ? window.RetailCode.zxing(result) : result?.getText();
+      if (validateRetailBarcode(code)) onDecodedCode(code, true);
     } catch (_) {}
   };
   zxingFrame = requestAnimationFrame(loop);
@@ -1009,7 +1009,8 @@ async function scanFromPhoto(input, mode) {
     try {
       const det = new BarcodeDetector({formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf']});
       for (const bc of await det.detect(canvas)) {
-        if (validateRetailBarcode(bc.rawValue)) { code = bc.rawValue; break; }
+        code = window.RetailCode.parse(bc.rawValue, bc.format);
+        if (code) break;
       }
     } catch (_) {}
   }
@@ -1022,7 +1023,8 @@ async function scanFromPhoto(input, mode) {
     try {
       const det = new BarcodeDetector({formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf']});
       for (const bc of await det.detect(regionCanvas)) {
-        if (validateRetailBarcode(bc.rawValue)) { code = bc.rawValue; break; }
+        code = window.RetailCode.parse(bc.rawValue, bc.format);
+        if (code) break;
       }
     } catch (_) {}
   }
@@ -1043,7 +1045,7 @@ async function scanFromPhoto(input, mode) {
         if (code) break;
         try {
           const r = decodeZxingCanvas(reader, attempt);
-          if (r && validateRetailBarcode(r.getText())) code = r.getText();
+          if (r) code = window.RetailCode.zxing(r);
         } catch (_) {}
       }
     }
@@ -1133,6 +1135,7 @@ function getQuaggaVideoElement(reader) {
 
 // ── Barcode validation ────────────────────────────────────────────────────────
 function validateRetailBarcode(code) {
+  if (window.RetailCode) return Boolean(window.RetailCode.parse(code));
   const digits = String(code || '').replace(/\D/g, '');
   if (/^\d{8}$/.test(digits))  return checkEanChecksum(digits, 8);
   if (/^\d{12}$/.test(digits)) return checkEanChecksum(digits, 12);

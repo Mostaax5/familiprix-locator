@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c8102e">
+  <title>Scanner un produit | {{ store_config.name }}</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/catalogue/scan.css?v={{ asset_version }}">
+  <script type="module" src="/static/catalogue/scan-page.js?v={{ asset_version }}"></script>
+</head>
+{% macro icon(name) -%}<svg aria-hidden="true"><use href="/static/vendor/controls.svg#{{ name }}"/></svg>{%- endmacro %}
+<body data-store="{{ store_config.id }}">
+  <header><div>
+    <a href="/" aria-label="Retour au catalogue">{{ icon('arrow-left') }}Catalogue</a>
+    <a href="/operations#placement">{{ icon('map-pin') }}Placer en rayon</a>
+  </div></header>
+  <main>
+    <div class="heading">
+      <div><span class="store">{{ store_config.name }}</span><h1>Scanner un produit</h1></div>
+      <button id="again" type="button" hidden>{{ icon('scan-barcode') }}Suivant</button>
+    </div>
+    <section id="capture">
+      <div id="viewer" hidden>
+        <video playsinline muted id="video"></video>
+        <div class="target"></div>
+        <button id="stop" type="button" title="Arrêter la caméra" aria-label="Arrêter la caméra">{{ icon('x') }}</button>
+        <button id="flash" type="button" title="Lampe" aria-label="Lampe" aria-pressed="false" hidden>{{ icon('flashlight') }}</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="open">{{ icon('camera') }}Ouvrir la caméra</button>
+        <button type="button" class="secondary" id="import">{{ icon('image-up') }}Photo du code</button>
+        <input id="photo" type="file" accept="image/*" hidden>
+      </div>
+      <p id="camera-status" role="status" hidden></p>
+    </section>
+    <form id="lookup">
+      <label for="barcode">Code-barres</label>
+      <div class="line">
+        <input id="barcode" type="text" autocomplete="off" inputmode="numeric" maxlength="28" placeholder="UPC ou EAN" required>
+        <button type="submit" title="Rechercher ce code" aria-label="Rechercher ce code">{{ icon('search') }}</button>
+      </div>
+    </form>
+    <div id="feedback" role="status" hidden></div>
+    <div id="formats" class="actions" hidden></div>
+    <section id="record" hidden>
+      <div class="product">
+        <div class="picture">
+          {{ icon('package') }}
+          <img id="image" alt="" referrerpolicy="no-referrer" hidden>
+        </div>
+        <div>
+          <span id="badge"></span>
+          <h2 id="title"></h2>
+          <div id="brand"></div>
+          <div id="store-code"></div>
+          <a id="source" target="_blank" rel="noopener noreferrer"></a>
+        </div>
+      </div>
+      <div id="locations"></div>
+      <p id="description"></p>
+      <div id="options"></div>
+      <form id="details">
+        <div class="line">
+          <label>Code Familiprix (facultatif)<input id="sku" inputmode="numeric" maxlength="18" pattern="[0-9]*"></label>
+          <button id="retry" class="secondary" type="button">{{ icon('search') }}Fiche</button>
+        </div>
+        <label>Nom et format<input id="name" maxlength="250" required></label>
+        <label>Marque<input id="maker" maxlength="120"></label>
+        <label>Description<textarea id="notes" rows="3" maxlength="3000"></textarea></label>
+        <input id="package" type="file" accept="image/*" capture="environment" hidden>
+        <div class="actions">
+          <button type="button" class="secondary" id="take">{{ icon('camera') }}Photo du produit</button>
+          <button type="button" class="secondary" id="remove" hidden>Retirer la photo</button>
+        </div>
+        <label class="check"><input type="checkbox" id="confirm" required>La fiche correspond à cet emballage.</label>
+        <button type="submit" id="save">Enregistrer sur cet appareil</button>
+        <p id="scope"></p>
+      </form>
+      <p id="saved" role="status" hidden></p>
+      <button type="button" id="next">{{ icon('scan-barcode') }}Scanner le suivant</button>
+    </section>
+    <details id="history" hidden>
+      <summary>Mes fiches sur cet appareil</summary>
+      <div id="recent"></div>
+    </details>
+  </main>
+</body>
+</html>
