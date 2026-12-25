@@ -104,6 +104,19 @@ db.commit();db.close()
             if(test==='cropped')ctx.scale(2.3,1);
           }
           ctx.fillStyle='black';
+          if(test==='shelf'){
+            // The same UPC as the other tests, but printed as Code 128 A.
+            const ids=[103,...Array.from('062107004053',d=>16+Number(d))];
+            ids.push(ids.reduce((sum,id,i)=>sum+id*(i||1),0)%103,106);
+            let x=-166, black=true;
+            for(const id of ids) for(const modules of window.ZXing.Code128Reader.CODE_PATTERNS[id]){
+              if(black)ctx.fillRect(x,-32,modules*2,64);
+              x+=modules*2;
+              black=!black;
+            }
+            ctx.restore();
+            return;
+          }
           for(const [width,offsets] of [[3,[0,6,27,33,57,90,111,138,144,165,186,192,228,234,255,270,276,282]],
               [6,[18,66,78,102,129]],[12,[39]],[9,[117,150,171,198,213,243]]])
             for(const x of offsets)ctx.fillRect((test?-142:window.atEdge?80:490)+x,test?-32:266,width,test?64:188);
@@ -158,7 +171,7 @@ db.commit();db.close()
       window.atEdge=false;
       localStorage.setItem('familiprixZoom','2');
     });
-    for (const label of ['tilted','cropped','blurred']) {
+    for (const label of ['tilted','cropped','blurred','shelf']) {
       await page.evaluate(()=>{window.label='blank';window.workerRead=false;});
       await page.click('#again');
       await page.waitForFunction(()=>document.querySelector('#video').readyState>=2);

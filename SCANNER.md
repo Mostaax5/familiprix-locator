@@ -24,6 +24,12 @@ Only the worker can inspect a wider margin at digital zoom, and only a large
 barcode spanning the preview centre is eligible on that pass. Keep the
 separate crop buffers to avoid resizing a canvas on every camera frame.
 
+Clearance labels can use Code 128 even when the printed digits look like
+EAN-13. Accept only a full numeric 12-14 digit GTIN with its own valid check
+digit. The dense-label fallback interpolates and sharpens individual scan
+lines in the worker and requires two separate rows to decode identically.
+Run `node tests/test_scan_labels.js` for positive and negative fixtures.
+
 ## Employee placement and expiry scanner (static/scanner.js)
 
 When the camera opens (`startCamera`), the app picks a path:

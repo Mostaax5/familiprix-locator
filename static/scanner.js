@@ -264,7 +264,7 @@ async function startNativeScan(video, status, button, reader) {
   try {
     supported = await BarcodeDetector.getSupportedFormats();
   } catch (_) {}
-  const want = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
+  const want = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
   const formats = want.filter(f => supported.includes(f));
   if (!formats.length) throw new Error('Retail formats unavailable');
   const detector = new BarcodeDetector({formats});

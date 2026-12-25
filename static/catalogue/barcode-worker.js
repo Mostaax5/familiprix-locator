@@ -1,5 +1,6 @@
 // Use local assets only. The caller transfers one pixel buffer at a time.
 importScripts("/static/vendor/zxing-wasm-reader-3.1.9.js");
+importScripts("./retail-code.js");
 ZXingWASM.prepareZXingModule({
   overrides: {locateFile: () => "/static/vendor/zxing-wasm-reader-3.1.9.wasm"},
   fireImmediately: true,
@@ -7,7 +8,7 @@ ZXingWASM.prepareZXingModule({
 
 async function read(image, thorough) {
   return ZXingWASM.readBarcodes(image, {
-      formats:["UPCA", "UPCE", "EAN13", "EAN8"],
+      formats:["UPCA", "UPCE", "EAN13", "EAN8", "Code128"],
       tryHarder:thorough, tryRotate:true, tryInvert:thorough,
       minLineCount:2, maxNumberOfSymbols:3,
   });
@@ -58,6 +59,59 @@ function stripe(image, angle, amount) {
   return band;
 }
 
+// Dense Code 128 shelf labels can have gaps narrower than a camera pixel.
+// Try a few edge gains on scan lines with repeated light/dark transitions.
+// ZXing still decodes the bars, including the Code 128 symbol checksum.
+let labelReader;
+function shelfLabels({width:w, height:h, data}, photo) {
+  if (!labelReader) {
+    if (!self.ZXing) importScripts("/static/vendor/zxing-library-0.21.3.min.js");
+    labelReader = new ZXing.Code128Reader();
+  }
+  const seen = new Map(), confirmed = new Set();
+  const row = new Uint8Array(w);
+  let attempts = 0;
+  const stride = photo ? Math.max(4, Math.floor(h/200)) : 8;
+  const bits = new ZXing.BitArray(w*3);
+  for (let k=0; k*stride<h && attempts<(photo ? 48 : 18); k++) {
+    const y = Math.floor(h/2) + (k%2 ? 1 : -1)*Math.ceil(k/2)*stride;
+    if (y<0 || y>=h) continue;
+    let direction = 0, transitions = 0;
+    for (let x=0, i=4*y*w; x<w; x++, i+=4) {
+      row[x] = (77*data[i]+150*data[i+1]+29*data[i+2]+128)>>8;
+      const diff = row[x]-row[x-1];
+      if (Math.abs(diff)>10 && Math.sign(diff)!==direction) {
+        direction = Math.sign(diff);
+        transitions++;
+      }
+    }
+    if (transitions<48) continue;
+    attempts++;
+    for (const [gain,threshold] of [[0.5,105],[2,95],[1,100],[3,100],[0.5,115],[1.5,125],[0.5,100],[1,110]]) {
+      bits.clear();
+      let last = 255;
+      // Interpolate edges before thresholding so a thin bar need not round
+      // to a whole camera pixel. Never repair a digit by guessing its value.
+      for (let x=1; x<w-1; x++) {
+        const v = row[x]+gain*(2*row[x]-row[x-1]-row[x+1]);
+        if (2*last+v < 3*threshold) bits.set(3*x-2);
+        if (last+2*v < 3*threshold) bits.set(3*x-1);
+        if (v < threshold) bits.set(3*x);
+        last = v;
+      }
+      let raw;
+      try { raw = labelReader.decodeRow(y,bits).getText(); } catch { continue; }
+      const code = RetailCode.parse(raw,"code_128");
+      if (!code) continue;
+      if (seen.has(code) && seen.get(code)!==y) confirmed.add(code);
+      seen.set(code,y);
+      break;
+    }
+    if (confirmed.size && !photo) break;
+  }
+  return Array.from(confirmed,rawValue => ({rawValue,format:"code_128"}));
+}
+
 function centered(position, width, visible) {
   const xs = Object.values(position).map(point => point.x);
   const left = Math.min(...xs), right = Math.max(...xs);
@@ -83,10 +137,13 @@ self.onmessage = async ({data}) => {
     const codes = results.filter(r => r.isValid).map(r => {
       // ZXing-C++ reports UPC-E expanded as 13 digits with the compressed
       // number in extra. Avoid treating those eight digits as an EAN-8.
-      const format = {EAN13:"ean_13", EAN8:"ean_8", UPCA:"upc_a", UPCE:"upc_e"}[r.format];
+      const format = {EAN13:"ean_13", EAN8:"ean_8", UPCA:"upc_a", UPCE:"upc_e",Code128:"code_128"}[r.format];
       return r.format === "UPCE" && r.text.length === 13
         ? {rawValue:r.text, format:"ean_13"} : {rawValue:r.text, format};
-    });
+    }).filter(code => code.format && RetailCode.parse(code.rawValue,code.format));
+    if (!codes.length && !visible && (data.photo || enhance)) {
+      codes.push(...shelfLabels(image,data.photo));
+    }
     postMessage({codes});
   } catch { postMessage({failed:true}); }
 };

@@ -13,7 +13,7 @@ function localReader() {
   return library.then(z => {
     const reader = new z.MultiFormatReader();
     const hints = new Map();
-    hints.set(z.DecodeHintType.POSSIBLE_FORMATS, ["EAN_13","EAN_8","UPC_A","UPC_E"].map(k => z.BarcodeFormat[k]));
+    hints.set(z.DecodeHintType.POSSIBLE_FORMATS, ["EAN_13","EAN_8","UPC_A","UPC_E","CODE_128"].map(k => z.BarcodeFormat[k]));
     reader.setHints(hints);
     return reader;
   });
@@ -23,7 +23,7 @@ async function nativeReader() {
   try {
     if (!window.BarcodeDetector) return null;
     const supported = await BarcodeDetector.getSupportedFormats();
-    const formats = ["ean_13","ean_8","upc_a","upc_e"].filter(f => supported.includes(f));
+    const formats = ["ean_13","ean_8","upc_a","upc_e","code_128"].filter(f => supported.includes(f));
     return formats.length ? new BarcodeDetector({formats}) : null;
   } catch { return null; }
 }
@@ -74,7 +74,7 @@ function warmReader() {
 // camera button. This module is imported only on the dedicated scan page.
 warmReader();
 
-function decodePixels(ctx, thorough, enhance = 0, visible = 0) {
+function decodePixels(ctx, thorough, enhance = 0, visible = 0, photo = false) {
   if (!ready || pending) return Promise.resolve(null);
   const image = ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height);
   return new Promise(resolve => {
@@ -82,7 +82,7 @@ function decodePixels(ctx, thorough, enhance = 0, visible = 0) {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(releaseWorker, thorough ? 3000 : 1200);
     const {width,height,data} = image;
-    try { worker.postMessage({width,height,pixels:data,thorough,enhance,visible}, [data.buffer]); }
+    try { worker.postMessage({width,height,pixels:data,thorough,enhance,visible,photo}, [data.buffer]); }
     catch { releaseWorker(); }
   });
 }
@@ -116,7 +116,8 @@ function draw(ctx, image, rect, limit) {
   if (ctx.canvas.height !== height) ctx.canvas.height = height;
   ctx.fillStyle = "white";
   ctx.fillRect(0,0,width,height);
-  ctx.drawImage(image,x,y,w,h,0,0,width,height);
+  // Avoid blending neighbouring bars when the zoom crop starts between pixels.
+  ctx.drawImage(image,Math.round(x),Math.round(y),Math.round(w),Math.round(h),0,0,width,height);
   return ctx.canvas;
 }
 
@@ -231,7 +232,7 @@ export async function scanPhoto(file) {
       const ctx = document.createElement("canvas").getContext("2d",{willReadFrequently:true});
       const w = image.naturalWidth, h = image.naturalHeight;
       draw(ctx, image, {x:0,y:0,w,h}, Math.min(2800, Math.sqrt(3600000/(w*h))*Math.max(w,h)));
-      add(await decodePixels(ctx,true));
+      add(await decodePixels(ctx,true,0,0,true));
     }
     if (!values.size && reader) {
       for (let i=4;i<14;i++) add([read(reader,image,i,true)]);
