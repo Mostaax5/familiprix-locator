@@ -1,5 +1,6 @@
 """Bounded dependency checks, independent of catalogue-cache readiness."""
 import threading
+import logging
 import time
 from database import connect_db
 
@@ -20,7 +21,9 @@ def dependency_status():
             db.execute("SELECT set_config('statement_timeout', ?, true)", ('2000ms',))
         db.execute('SELECT 1').fetchone()
         _state.update(database_available=True, checked_at=time.time())
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Database check unavailable: %s %s",
+                                            type(exc).__name__, getattr(exc, "sqlite_errorname", ""))
         _state.update(database_available=False, checked_at=time.time())
     finally:
         if db:

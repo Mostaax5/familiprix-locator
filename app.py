@@ -81,6 +81,7 @@ _preload_idna_codec()
 app = Flask(__name__)
 if _DEMO_PATH:
     public_demo.prepare(_DEMO_PATH)
+    app.extensions["demo_wal_keeper"] = public_demo.keep_demo_open(_DEMO_PATH)
     app.config["PUBLIC_DEMO"] = True
 
 

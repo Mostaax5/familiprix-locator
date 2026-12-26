@@ -76,3 +76,15 @@ def prepare(path):
         db.commit()
     finally:
         db.close()
+
+
+def keep_demo_open(path):
+    """Keep SQLite's WAL sidecars alive across short-lived HTTP and job connections."""
+    import sqlite3
+    import database
+    if database.DB_BACKEND != "sqlite" or database.DB_PATH != path or database.DATABASE_URL:
+        raise RuntimeError("Expected isolated demo database")
+    connection = sqlite3.connect(Path(path).as_uri() + "?mode=rw", uri=True)
+    connection.execute("PRAGMA query_only=ON")
+    connection.execute("SELECT 1 FROM products LIMIT 1").fetchall()
+    return connection
