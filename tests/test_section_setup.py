@@ -65,7 +65,7 @@ def test_short_store_codes_need_exact_retailer_code():
     assert identity(dict(barcode=TOP)) == identity(dict(barcode='0'+TOP))
 
 
-def update_fixture(client, monkeypatch, version='2'):
+def update_fixture(client, monkeypatch, version='2', partial=False):
     stock = [(2, 1, TOP), (2, 2, MID), (1, 1, LOWER), (1, 2, OTHER)]
     db = database.connect_db()
     db.execute("INSERT INTO aisle_layouts (aisle,max_section,max_shelf,max_position) VALUES ('8','2','1','2')")
@@ -78,11 +78,35 @@ def update_fixture(client, monkeypatch, version='2'):
     db.close()
     incoming = [dict(tablette=t,position=p,barcode=c,name='nouveau') for t,p,c in
                 [(1,1,MID),(1,2,'0'+TOP),(2,1,LOWER),(2,2,'070942002011')]]
+    if partial:
+        incoming.append(dict(tablette=3,position=1,barcode=OTHER,name='Not in store range'))
     monkeypatch.setattr('routes.import_export._parse_planogram_file',
                         lambda path: (incoming, {'number':'31','version':version}, 'fixture'))
     response = client.post('/api/import/planogram-library', data={'file':(io.BytesIO(b'%PDF-1.6'),'random.pdf')})
     assert jobs.run_once()
     return dict(job=response.json['job'])
+
+
+def test_update_only_uses_historical_pdf_range_for_same_format(client, monkeypatch):
+    body = update_fixture(client, monkeypatch, version='1', partial=True)
+    preview = client.post(UPDATE,json=body).json
+    assert preview['partial'] == dict(first=1,last=2,start=1,end=3)
+    result = client.post(UPDATE,json=dict(body,preview=preview['preview']))
+    assert result.status_code == 200, result.json
+    assert result.json['imported'] == 4
+    db = database.connect_db()
+    assert db.execute('SELECT COUNT(*) AS n FROM products').fetchone()['n'] == 4
+    db.close()
+
+
+def test_short_pairs_index_without_gtin_anchors(client):
+    db = database.connect_db()
+    plan = [dict(tablette=1,position=i,barcode='7715901192'+str(i),code_familiprix='03234'+str(i))
+            for i in (1,2)]
+    assert not index_planogram(db,plan[:1],{})['success']
+    assert index_planogram(db,plan,{})['success']
+    assert db.execute('SELECT COUNT(*) AS n FROM planogram_anchors').fetchone()['n'] == 0
+    db.close()
 
 
 def test_update_swap_and_archive(client, monkeypatch):

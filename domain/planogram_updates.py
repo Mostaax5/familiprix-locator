@@ -5,7 +5,7 @@ import json
 import re
 
 from domain.layout import normalize_layout_config
-from domain.section_setup import package
+from domain.section_setup import placement_identity as identity
 
 
 def signature(value):
@@ -16,17 +16,6 @@ def version(value):
     if re.fullmatch(r"[0-9]{1,12}", str(value)):
         return int(value)
     return None
-
-
-def identity(row):
-    raw = row["barcode"] or ""
-    gtin = package(raw)
-    if gtin:
-        return gtin
-    retailer = row.get("code_familiprix") or row.get("product_code") or ""
-    if re.fullmatch(r"[0-9]{11}", raw) and raw.strip("0") and re.fullmatch(r"[0-9]{3,12}", retailer):
-        return "store:" + raw + ":" + retailer
-    return ""
 
 
 def differences(old, incoming):
@@ -64,6 +53,27 @@ def suggest(db, products, meta, digest, fixture_for_side):
 
     if not products or len(products) > 5000:
         return stop("PDF vide ou trop volumineux pour la mise à jour.")
+    number = str(meta.get("number") or "")
+    history = {}
+    partial = None
+    if number:
+        records = db.execute("""SELECT aisle,side,section,plano_version,tablette_start,tablette_end
+                                FROM planogram_imports WHERE plano_number=? ORDER BY id DESC""", (number,))
+        ranges = set()
+        for h in records:
+            address = (h["aisle"],h["side"],str(h["section"]))
+            history.setdefault(address,h["plano_version"])
+            if meta.get("version") and h["plano_version"] == str(meta["version"]):
+                ranges.add((h["tablette_start"], h["tablette_end"]))
+        # History can limit the PDF extent but must never choose its physical location.
+        if len(ranges) == 1:
+            first, last = ranges.pop()
+            if str(first).isdigit() and str(last).isdigit():
+                first, last = int(first), int(last)
+                tabs = {int(p["tablette"]) for p in products}
+                if first <= last and first in tabs and last in tabs and (min(tabs),max(tabs)) != (first,last):
+                    partial = dict(first=first,last=last,start=min(tabs),end=max(tabs))
+                    products = [p for p in products if first <= int(p["tablette"]) <= last]
     shelves = defaultdict(dict)
     codes = set()
     for p in products:
@@ -90,12 +100,6 @@ def suggest(db, products, meta, digest, fixture_for_side):
         groups[p["aisle"],p["side"]][int(p["section"]),int(p["shelf"]),int(p["position"])] = p
 
     layouts = {r["aisle"]: dict(r) for r in db.execute("SELECT * FROM aisle_layouts WHERE enabled=1")}
-    number = str(meta.get("number") or "")
-    history = {}
-    if number:
-        for h in db.execute("""SELECT aisle,side,section,plano_version FROM planogram_imports
-                               WHERE plano_number=? ORDER BY id DESC""", (number,)):
-            history.setdefault((h["aisle"],h["side"],str(h["section"])),h["plano_version"])
     candidates = {}
     work = 0
     for (aisle, side), slots in groups.items():
@@ -181,6 +185,8 @@ def suggest(db, products, meta, digest, fixture_for_side):
         issues.append("Emplacements déjà identiques.")
     result = dict(aisle=aisle,side=side,path=path,direction=direction,hits=hits,total=len(codes),
                   previous=previous,changes=changes,message=" ".join(issues))
+    if partial:
+        result["partial"] = partial
     if not issues:
         result["preview"] = signature([digest,meta,result,list(old.values())])
     return result

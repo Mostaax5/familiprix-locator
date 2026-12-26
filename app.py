@@ -14,6 +14,22 @@ import public_demo
 
 # Select the isolated data source before importing any DB, AI or backup clients.
 _DEMO_PATH = public_demo.configure()
+_PRIVATE_STORE = os.environ.get("APP_ACCESS_MODE") == "private-store"
+if _PRIVATE_STORE:
+    # Never turn a typo in a recovery deployment into an empty local database.
+    if not os.environ.get("DATABASE_URL", "").startswith(("postgres://", "postgresql://")):
+        raise RuntimeError("Private store requires PostgreSQL")
+    os.environ.update(AI_ALLOW_PAID="0", AUTH_COOKIE_SECURE="1")
+    for key in ("GITHUB_GIST_ID", "GITHUB_TOKEN", "APP_PASSWORD_HASH"):
+        os.environ.pop(key, None)
+    from database import connect_db
+    from deploy.start import prepare
+    from store_identity import configured_store as recovery_store
+    if not recovery_store()["isolated"]:
+        raise RuntimeError("Missing STORE_ID")
+    # Require a pre-bound store before any migration or account creation.
+    connect_db().close()
+    prepare()
 
 from database import (
     close_db, ensure_product_data_ready, get_backend_summary, get_db, init_db,
@@ -79,6 +95,7 @@ def _preload_idna_codec():
 _preload_idna_codec()
 
 app = Flask(__name__)
+app.config["PRIVATE_STORE"] = _PRIVATE_STORE
 if _DEMO_PATH:
     public_demo.prepare(_DEMO_PATH)
     app.extensions["demo_wal_keeper"] = public_demo.keep_demo_open(_DEMO_PATH)
@@ -87,7 +104,7 @@ if _DEMO_PATH:
 
 @app.context_processor
 def access_profile():
-    return {"public_demo": bool(_DEMO_PATH)}
+    return {"public_demo": bool(_DEMO_PATH), "private_store": _PRIVATE_STORE}
 
 
 def _bounded_env_int(name, default, minimum, maximum):

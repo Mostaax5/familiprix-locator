@@ -19,7 +19,7 @@
 <link rel="stylesheet" href="/static/operations.css{{ asset_q }}"/>
 <link rel="stylesheet" href="/static/workspace.css{{ asset_q }}"/>
 </head>
-<body{% if public_demo %} data-public-demo="true"{% endif %}>
+<body{% if public_demo %} data-public-demo="true"{% elif private_store %} data-private-store="true"{% endif %}>
 
 {% macro icon(name) -%}<svg aria-hidden="true" class="icon"><use href="/static/vendor/controls.svg{{ asset_q }}#{{ name }}"/></svg>{%- endmacro %}
 <header class="workspace-header">

@@ -244,6 +244,10 @@ async function unlockApp() {
     );
     const pending = _pendingLockedTab;
     closeLockModal();
+    if (document.body?.dataset?.privateStore) {
+      window.location.reload();
+      return;
+    }
     await window.resumeAuthenticatedApp?.(pending);
   } catch (_) {
     if (error) error.textContent = 'Impossible de joindre le serveur pour le moment.';
@@ -267,6 +271,7 @@ async function lockApp() {
   }
   _clearAuthState();
   clearSensitiveBrowserData();
+  if (confirmed && document.body?.dataset?.privateStore) window.location.reload();
   if (!confirmed) {
     window.alert('Déconnexion non confirmée. Ce navigateur peut rester connecté. Une fois en ligne, rechargez la page et déconnectez-vous avant de partager cet appareil.');
   }

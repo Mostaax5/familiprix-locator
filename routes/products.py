@@ -7581,6 +7581,9 @@ def update_existing_planogram():
         if not result.get("preview") or result["preview"] != data["preview"]:
             return jsonify(error="Le plan a changé. Réanalysez le PDF avant de confirmer."), 409
         section, shelf = result["path"][0]
+        if result.get("partial"):
+            span = result["partial"]
+            items = [p for p in items if span["first"] <= int(p["tablette"]) <= span["last"]]
         payload = dict(aisle=result["aisle"], side=result["side"], start_section=section,
                        start_tablette=shelf, section_direction=result["direction"],
                        tablette_start=items[0]["tablette"], tablette_end=items[-1]["tablette"],

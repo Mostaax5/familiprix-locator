@@ -436,6 +436,10 @@ async function bootApp() {
   updateNetworkStatus();
   updateLockUi();
   await initializeAuth();
+  if (document.body.dataset.privateStore && !isUnlocked()) {
+    showLockModal();
+    return;
+  }
   const updating = window.location.hash === '#mises-a-jour';
   const setup = (updating || window.location.hash === '#initialiser') && isUnlocked();
   if (setup || window.location.hash === '#placement') {

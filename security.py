@@ -463,6 +463,12 @@ def _is_public_api_request() -> bool:
 
 def protect_api_request():
     """Flask before-request hook: authenticate every non-auth API endpoint."""
+    private = current_app.config.get("PRIVATE_STORE")
+    if private and request.path in {"/", "/scan"}:
+        from flask import redirect
+        session = _load_session()
+        if not session or not _session_matches_password(get_db(), session):
+            return redirect("/operations")
     if not request.path.startswith("/api/"):
         return None
     if current_app.testing and current_app.config.get("AUTH_TEST_BYPASS"):
@@ -485,7 +491,7 @@ def protect_api_request():
         return _json_error("La démo fonctionne sans mot de passe.", 403, "demo_access")
     if request.path in _PUBLIC_AUTH_PATHS:
         return None
-    if _is_public_api_request():
+    if not private and _is_public_api_request():
         if request.method in _UNSAFE_METHODS and not _same_origin_request():
             return _json_error("Origine de la demande refusee.", 403, "origin_rejected")
         if (

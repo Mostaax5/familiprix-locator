@@ -102,6 +102,26 @@ observed layout bounds. It cannot recover empty fixtures, labels, expiry history
 accounts, unplaced reference products or original field evidence. Its manifest
 explicitly marks those omissions. It never accesses the production database.
 
+## Existing store: private planogram updates
+
+For a **pre-bound** recovery copy on PostgreSQL, use the usual
+`gunicorn app:app` command with all of the following in a single deployment:
+
+- `APP_ACCESS_MODE=private-store`
+- `DATABASE_URL` set privately to the working branch's PostgreSQL URL with TLS.
+  Never use the untouched backup branch or store a URL in source control.
+- `STORE_ID=richelieu` and `STORE_NAME=Familiprix Richelieu`
+- `INIT_OWNER_PASSWORD` set privately to a new 15–128 character passphrase
+  for first startup. Remove this secret after verifying the owner login.
+
+This mode requires HTTPS, checks the existing binding before migration,
+disables shared login secrets and Gist sync, and requires a session even for
+the catalogue and aisle read APIs. It is not the passwordless demo. Open
+`/operations#mises-a-jour` as `owner`. Check the recovered aisles first.
+Batch analysis indexes the PDFs but does not apply any placement changes.
+Partial matches stay unchecked. Review them before confirming. Verify results
+on the shelves: the historical layout is not a current inventory count.
+
 ## Public testing
 
 The existing familiprix-locator.onrender.com demo service uses the passwordless

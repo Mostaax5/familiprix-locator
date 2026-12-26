@@ -31,10 +31,22 @@ def package(value):
     return canonical_gtin(value) if value.strip("0") else ""
 
 
+def placement_identity(row):
+    raw = row["barcode"] or ""
+    gtin = package(raw)
+    if gtin:
+        return gtin
+    retailer = row.get("code_familiprix") or row.get("product_code") or ""
+    if re.fullmatch(r"[0-9]{11}", raw) and raw.strip("0") and re.fullmatch(r"[0-9]{3,12}", retailer):
+        return "store:" + raw + ":" + retailer
+    return ""
+
+
 def index_planogram(db, products, metadata):
     rows = sorted(products, key=lambda p: (p["tablette"], p["position"]))
     anchors = {(package(p["barcode"]), p["tablette"]) for p in rows}
-    if not any(code for code, _ in anchors):
+    # Paired store codes support existing-layout updates, never GTIN scan anchors.
+    if not any(code for code, _ in anchors) and len({placement_identity(p) for p in rows} - {""}) < 2:
         return {"success": False, "error": "Aucun code-barres valide dans ce PDF."}
     # File names, upload order and PDF rendering do not define a planogram.
     payload = json.dumps(rows, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -43,7 +55,7 @@ def index_planogram(db, products, metadata):
         (digest, metadata, products, product_count) VALUES (?,?,?,?)
         ON CONFLICT(digest) DO NOTHING""",
         (digest, json.dumps(metadata), payload, len(rows))).rowcount
-    if added:
+    if added and any(code for code, _ in anchors):
         db.executemany("INSERT INTO planogram_anchors(gtin,digest,shelf) VALUES(?,?,?)",
                        [(code, digest, shelf) for code, shelf in sorted(anchors) if code])
     return {"success": True, "duplicate": not added, "count": len(rows),

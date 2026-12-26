@@ -113,6 +113,16 @@ class SecurityBoundaryTests(unittest.TestCase):
                 self.assertEqual(response.get_json()["code"], "authentication_required")
                 self.assertEqual(response.headers.get("Clear-Site-Data"), '"cache"')
 
+    def test_private_store_requires_login_for_catalogue_and_layout(self):
+        with patch.dict(app.config, PRIVATE_STORE=True):
+            for path in ('/api/products','/api/layout/aisles','/api/catalogue/search','/api/products/barcode/123'):
+                self.assertEqual(self.client.get(path,base_url='https://localhost').status_code,401)
+            for path in ('/', '/scan'):
+                self.assertEqual(self.client.get(path,base_url='https://localhost').location,'/operations')
+            self.login()
+            self.assertEqual(self.client.get('/',base_url='https://localhost').status_code,200)
+            self.assertEqual(self.client.get('/api/products/search?q=',base_url='https://localhost').status_code,200)
+
     def test_search_and_client_help_are_public_but_cross_site_posts_are_rejected(self):
         search = self.client.get(
             "/api/products/search?q=",

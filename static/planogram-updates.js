@@ -31,6 +31,10 @@
     const title = [plano.name,plano.number && 'Nº '+plano.number,plano.version && 'v'+plano.version,
       data.previous && 'Version précédente : '+data.previous].filter(Boolean).join(' · ');
     if (title) add(row,'p',title);
+    if (data.partial) {
+      const {first,last,start,end}=data.partial;
+      add(row,'p','Import partiel : tablettes '+first+' à '+last+' seulement (PDF : '+start+' à '+end+').','attention');
+    }
     if (path) {
       const face = ({Gauche:'Côté A',Droite:'Côté B'})[side] || side;
       add(row,'div','Allée '+aisle+' · '+face+' · '+slot(path[0])+
@@ -56,7 +60,7 @@
     label.prepend(box);
     const keys = path.map(p=>JSON.stringify([aisle,side,...p]));
     if (plano.number) keys.push('pdf:'+plano.number);
-    ready.push({row,box,keys,job,preview,aisle,side,removals:changes.filter(c=>c[0]==='remove').length});
+    ready.push({row,box,keys,job,preview,aisle,side,partial:data.partial,removals:changes.filter(c=>c[0]==='remove').length});
   }
   pick.onclick = () => files.click();
   clear.onclick = () => {
@@ -126,7 +130,7 @@
         r.warned=true;
         r.box.checked=false;
         add(r.row,'p','Même numéro ou tablettes communes : choisissez un seul PDF.','attention');
-      } else if (!r.box.onchange) r.box.checked=!conflict;
+      } else if (!r.box.onchange) r.box.checked=!conflict && !r.partial;
       r.box.onchange=()=>{
         if (r.box.checked) for (const other of ready) {
           if (other!==r && other.keys.some(k=>r.keys.includes(k))) other.box.checked=false;
