@@ -233,10 +233,7 @@ async function switchTab(tab) {
   if (tab !== 'add') window.SectionSetup?.closeCamera();
   // Changes require a server-verified employee session.
   if (LOCKED_TABS.has(tab) && !isUnlocked()) { showLockModal(tab); return; }
-  // Stop the camera/decoders when leaving — MUST include quaggaActive: Quagga
-  // runs its own stream (scannerStream stays null), so without this it keeps
-  // decoding video forever in the background and overheats the device.
-  if (scannerStream || html5Scanner || quaggaActive) await stopCamera();
+  if (hasActiveCamera() && tab !== cameraUsageMode) await stopCamera();
   setActiveTabUi(tab);
   window.scrollTo?.(0, 0);
   if (tab === 'add') loadMapEditor();
@@ -291,13 +288,13 @@ window.addEventListener('offline', updateNetworkStatus);
 document.addEventListener('visibilitychange', () => {
   // Include quaggaActive — Quagga has no scannerStream, so otherwise it keeps
   // running (and draining/heating the phone) while the app is backgrounded.
-  if (document.hidden && (scannerStream || html5Scanner || quaggaActive)) stopCamera();
+  if (document.hidden && hasActiveCamera()) stopCamera();
 });
 window.addEventListener('pageshow', () => { updateAppShellState(); updateNetworkStatus(); });
 window.addEventListener('pagehide', () => {
   persistClientDraft();
   if (isUnlocked()) { persistScanDraft(); persistAddDraft(); }
-  if (scannerStream || html5Scanner || quaggaActive) stopCamera();
+  if (hasActiveCamera()) stopCamera();
 });
 
 function getStartupTab() {
@@ -425,7 +422,7 @@ function resetAuthenticatedAppState() {
     const element = document.getElementById(id);
     if (element) element.textContent = '';
   }
-  if (scannerStream || html5Scanner || quaggaActive) void stopCamera();
+  if (hasActiveCamera()) void stopCamera();
   const activeTab = localStorage.getItem(STORAGE_KEYS.activeTab) || 'search';
   if (LOCKED_TABS.has(activeTab)) {
     setActiveTabUi('search');

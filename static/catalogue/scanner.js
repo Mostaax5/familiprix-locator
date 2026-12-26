@@ -71,7 +71,7 @@ function warmReader() {
 }
 
 // Start loading the high-accuracy reader while the user reaches for the
-// camera button. This module is imported only on the dedicated scan page.
+// camera button.
 warmReader();
 
 function decodePixels(ctx, thorough, enhance = 0, visible = 0, photo = false) {
@@ -242,18 +242,35 @@ export async function scanPhoto(file) {
 }
 
 export function startScanner(video, onCode, onStatus, onControls) {
-  let stopped = false, stream, timer, idle, native, reader, step = 0, frameId;
+  let stopped = false, stream, timer, native, reader, step = 0, frameId;
+  let playing = false, paused = false, previous = "", blocked = "";
   let detecting = false, multipleUntil = 0, zoom = 1, revision = 0, tick = 0;
   let lastFrame = -Infinity;
   // Keep separate buffers per crop. Resizing a canvas every frame churns
   // camera backing stores, particularly in WebKit.
   const buffers = new Map();
   const read = decoder();
-  function stop() {
-    stopped = true;
+  function pause() {
+    paused = true;
+    revision++;
     clearTimeout(timer);
     if (frameId != null) video.cancelVideoFrameCallback?.(frameId);
-    clearTimeout(idle);
+    frameId = null;
+  }
+  // Invalidate all outstanding native/worker reads before changing products.
+  stop.pause = pause;
+  stop.resume = (skipPrevious = false) => {
+    if (stopped || !paused) return;
+    blocked = skipPrevious ? previous : "";
+    paused = false;
+    multipleUntil = tick = 0;
+    revision++;
+    warmReader();
+    if (playing) frame();
+  };
+  function stop() {
+    stopped = true;
+    pause();
     document.removeEventListener("visibilitychange", visibility);
     for (const ctx of buffers.values()) ctx.canvas.width = 0;
     buffers.clear();
@@ -274,14 +291,15 @@ export function startScanner(video, onCode, onStatus, onControls) {
     if (document.hidden) fail("Caméra arrêtée.");
   }
   function accept(codes, from) {
-    if (stopped || from !== revision || !codes?.length) return;
+    if (stopped || paused || from !== revision || !codes?.length) return;
     if (codes.length > 1) {
       multipleUntil = performance.now() + 500;
       onStatus("Plusieurs codes visibles. Isolez un seul produit.");
       return;
     }
-    if (!codes[0] || performance.now() < multipleUntil) return;
-    stop();
+    if (!codes[0] || codes[0] === blocked || performance.now() < multipleUntil) return;
+    previous = codes[0];
+    pause();
     onCode(codes[0]);
   }
   function schedule() {
@@ -304,7 +322,7 @@ export function startScanner(video, onCode, onStatus, onControls) {
     }
   }
   function frame() {
-    if (stopped) return;
+    if (stopped || paused) return;
     const from = revision;
     schedule();
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || performance.now() < multipleUntil) return;
@@ -347,7 +365,6 @@ export function startScanner(video, onCode, onStatus, onControls) {
     } catch { /* A frame can be unavailable during rotation. */ }
   }
   document.addEventListener("visibilitychange", visibility);
-  idle = setTimeout(() => fail("Caméra en veille."), 45000);
   if (!navigator.mediaDevices?.getUserMedia) {
     fail("Caméra indisponible. Utilisez une photo ou le numéro imprimé.");
     return stop;
@@ -373,6 +390,8 @@ export function startScanner(video, onCode, onStatus, onControls) {
     }, () => stopped));
     await video.play();
     if (stopped) return;
+    playing = true;
+    if (paused) return;
     onStatus("Cadrez un seul code-barres.");
     frame();
   }).catch(error => fail(error.name === "NotAllowedError"

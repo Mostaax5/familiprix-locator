@@ -143,12 +143,18 @@ db.commit();db.close()
     await page.locator('#scan-open').click();
     await page.waitForFunction(()=>document.querySelectorAll('#locations p').length===2,null,{timeout:7000});
     assert.equal(await page.inputValue('#barcode'),'062107004053');
-    assert.equal(await page.evaluate(()=>window.testTrack.readyState),'ended');
+    assert.equal(await page.evaluate(()=>window.testTrack.readyState),'live');
+    await page.evaluate(()=>{window.firstTrack=window.testTrack;});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     const photo=Buffer.from(await page.evaluate(()=>window.barcodePhoto.split(',')[1]),'base64');
     // A different product at the edge of a shelf is outside the zoomed view.
     await page.evaluate(()=>{window.atEdge=true;});
     await page.click('#again');
+    assert(await page.evaluate(()=>window.firstTrack===window.testTrack));
+    await page.click('#pause');
+    assert.equal(await page.innerText('#pause'),'Reprendre');
+    assert.equal(await page.evaluate(()=>window.testTrack.readyState),'live');
+    await page.click('#pause');
     await page.waitForFunction(()=>window.decoderReady && window.detectWidth && window.testTrack.readyState==='live',null,{timeout:6000});
     const cropWidth=await page.locator('#video').evaluate(v=>720*v.clientWidth/v.clientHeight);
     assert.equal(await page.evaluate(()=>window.detectWidth),Math.round(cropWidth/2));
@@ -171,6 +177,7 @@ db.commit();db.close()
       window.atEdge=false;
       localStorage.setItem('familiprixZoom','2');
     });
+    await page.click('#stop');
     for (const label of ['tilted','cropped','blurred','shelf']) {
       await page.evaluate(()=>{window.label='blank';window.workerRead=false;});
       await page.click('#again');
@@ -178,7 +185,7 @@ db.commit();db.close()
       if(label==='tilted')await page.waitForTimeout(1800);
       await page.evaluate(value=>{window.label=value;},label);
       await page.waitForFunction(()=>document.querySelector('#barcode').value==='062107004053',null,{timeout:3000});
-      assert.equal(await page.evaluate(()=>window.testTrack.readyState),'ended');
+      assert.equal(await page.evaluate(()=>window.testTrack.readyState),'live');
     }
     await page.setViewportSize({width:375,height:812});
     await page.evaluate(()=>{window.label='blank';});
@@ -192,6 +199,7 @@ db.commit();db.close()
         return stream;
       };
     });
+    await page.click('#stop');
     await page.click('#again');
     await page.waitForFunction(()=>window.constraints?.zoom===2 && document.querySelector('#video').style.transform==='scale(1)');
     await page.click('#flash');

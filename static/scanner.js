@@ -17,9 +17,7 @@ let quaggaDetectedHandler = null;
 let quaggaProcessedHandler = null;
 let quaggaOcrTimer = null;
 let quaggaStartedAt = 0;
-let scanResumeTimer = null;   // pending "resume decoding" timer (see resumeScanning)
-let cameraIdleTimer = null;   // releases the camera after a stretch of no scanning
-const CAMERA_IDLE_MS = 25000; // stop the camera if nothing is scanned for this long
+let liveReader = null;
 let ocrBusy = false;
 let quaggaLibraryPromise = null;
 let ocrLibraryPromise = null;
@@ -92,22 +90,40 @@ function getCameraDom() {
 }
 
 // ── Camera controls ───────────────────────────────────────────────────────────
+function hasActiveCamera() {
+  return Boolean(liveReader || scannerStream || html5Scanner || quaggaActive || nativeScanActive || zxingActive);
+}
+
+function updatePauseButton() {
+  const pause = getCameraDom().button.closest?.('.scanner')?.querySelector('.live-pause');
+  if (pause) pause.textContent = scanPaused ? 'Reprendre' : 'Pause';
+}
+
+function holdScan() {
+  scanPaused = true;
+  liveReader?.stop?.pause();
+  updatePauseButton();
+}
+
 function toggleScanPause() {
-  const btn = document.getElementById('pauseScanButton');
-  const status = document.getElementById('scannerStatus');
   if (scanPaused) {
+    if (cameraUsageMode === 'scan' && typeof scanSaving !== 'undefined' && scanSaving) return;
+    if (cameraUsageMode === 'expiry' && typeof expiryWriting !== 'undefined' && expiryWriting) return;
+    if (cameraUsageMode !== 'search' && getActiveBarcodeInput().value &&
+        !confirm('Passer au produit suivant sans enregistrer la fiche en cours ?')) return;
+    if (cameraUsageMode === 'expiry') clearExpiryLookup();
+    if (cameraUsageMode === 'scan') clearScanInput();
     resetCameraCandidate();
-    resumeScanning();   // clears the pending safety resume + restarts the window
-    if (btn) { btn.textContent = '⏸ Pause'; btn.style.background = ''; btn.style.color = ''; btn.style.borderColor = ''; }
+    lastAcceptedCameraBarcode = '';
+    resumeScanning(false);
   } else {
-    scanPaused = true;
-    if (btn) { btn.textContent = '▶ Reprendre'; btn.style.background = '#16a34a'; btn.style.color = 'white'; btn.style.borderColor = '#16a34a'; }
-    status.textContent = '⏸ En pause';
+    holdScan();
+    getCameraDom().status.textContent = 'Lecture en pause';
   }
 }
 
 async function startSearchScan() {
-  if (scannerStream || html5Scanner || quaggaActive) {
+  if (hasActiveCamera()) {
     await stopCamera();
     return;
   }
@@ -116,7 +132,7 @@ async function startSearchScan() {
 }
 
 async function toggleCamera() {
-  if (scannerStream || html5Scanner || quaggaActive) {
+  if (hasActiveCamera()) {
     await stopCamera();
     return;
   }
@@ -126,7 +142,7 @@ async function toggleCamera() {
 }
 
 async function toggleExpiryCamera() {
-  if (scannerStream || html5Scanner || quaggaActive) {
+  if (hasActiveCamera()) {
     await stopCamera();
     return;
   }
@@ -136,20 +152,86 @@ async function toggleExpiryCamera() {
 }
 
 let cameraOpening = false;
+async function openEmployeeCamera(panel) {
+  const {button,status,video} = getCameraDom();
+  const session = liveReader = {};
+  scanPaused = false;
+  lastAcceptedCameraBarcode = '';
+  if (cameraUsageMode !== 'search' && getActiveBarcodeInput().value.trim()) holdScan();
+  updatePauseButton();
+  button.disabled = false;
+  button.textContent = 'Fermer';
+  status.classList.remove('photo-status');
+  status.textContent = scanPaused ? 'Lecture en pause · Fiche en cours' : 'Ouverture de la caméra…';
+  let module;
+  try {
+    module = await import('./catalogue/scanner.js');
+  } catch {
+    if (session !== liveReader) return;
+    liveReader = null;
+    return openCameraStream();
+  }
+  if (session !== liveReader || document.hidden || panel.closest('.section:not(.active),[hidden]')) {
+    if (session === liveReader) await stopCamera();
+    return;
+  }
+  session.stop = module.startScanner(video, code => {
+    if (session === liveReader) onDecodedCode(code,true);
+  }, (text, ended) => {
+    if (session !== liveReader) return;
+    if (ended) {
+      void stopCamera();
+      status.classList.add('photo-status');
+    }
+    status.textContent = text;
+  }, controls => {
+    session.controls = controls;
+    const torch = panel.querySelector('[onclick="toggleTorch()"]');
+    torch.style.display = controls.hasTorch ? '' : 'none';
+    torch.setAttribute('aria-pressed','false');
+    const group = document.createElement('div');
+    group.className = 'scan-zoom';
+    group.setAttribute('role','group');
+    group.setAttribute('aria-label','Zoom de la caméra');
+    const factors = [1,1.5,2,3,4];
+    function select(value) {
+      controls.zoom(value);
+      for (const b of group.children) b.setAttribute('aria-pressed',String(Number(b.dataset.zoom)===value));
+    }
+    for (const factor of factors) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.zoom = factor;
+      b.textContent = String(factor).replace('.',',')+'×';
+      b.onclick = () => {
+        select(factor);
+        try { localStorage.setItem('familiprixZoom',String(factor)); } catch {}
+      };
+      group.append(b);
+    }
+    panel.querySelector('.scanner-bar').before(group);
+    let saved;
+    try { saved = Number(localStorage.getItem('familiprixZoom')); } catch {}
+    select(factors.includes(saved) ? saved : 2);
+  });
+  if (scanPaused) session.stop.pause();
+}
+
 async function startCamera() {
-  if (cameraOpening) return;
+  if (cameraOpening || hasActiveCamera()) return;
   cameraOpening = true;
   const {button} = getCameraDom();
   const panel = button.closest?.('.scanner');
   button.disabled = true;
   panel?.classList.add('is-running');
   try {
+    if (panel) return await openEmployeeCamera(panel);
     await openCameraStream();
     if (document.hidden || panel?.closest('.section:not(.active),[hidden]')) await stopCamera();
   } finally {
     button.disabled = false;
     cameraOpening = false;
-    if (!scannerStream && !html5Scanner && !quaggaActive) panel?.classList.remove('is-running');
+    if (!hasActiveCamera()) panel?.classList.remove('is-running');
   }
 }
 
@@ -292,7 +374,6 @@ async function startNativeScan(video, status, button, reader) {
   status.textContent = 'Cadrez le code-barres';
 
   nativeScanActive = true;
-  bumpCameraActivity();   // start the idle-release countdown
   updateDeviceSupport();
   const loop = async () => {
     if (!nativeScanActive || stream !== scannerStream) return;
@@ -426,6 +507,13 @@ function hideCameraExtras() {
 }
 
 async function toggleTorch() {
+  if (liveReader?.controls) {
+    const torch = getCameraDom().button.closest('.scanner').querySelector('[onclick="toggleTorch()"]');
+    const enabled = torch.getAttribute('aria-pressed') !== 'true';
+    liveReader.controls.torch(enabled);
+    torch.setAttribute('aria-pressed',String(enabled));
+    return;
+  }
   if (!cameraTrack) return;
   torchEnabled = !torchEnabled;
   try {
@@ -1411,7 +1499,6 @@ async function startQuaggaScanner(reader, status, button) {
   window.Quagga.onProcessed(quaggaProcessedHandler);
   window.Quagga.start();
   quaggaActive = true;
-  bumpCameraActivity();   // start the idle-release countdown
   quaggaStartedAt = Date.now();
   _dbg.q = '✓'; _renderDbg();
   updateDeviceSupport();
@@ -1500,9 +1587,10 @@ async function startZXingParallel(reader) {
 // ── Stop camera ───────────────────────────────────────────────────────────────
 async function stopCamera() {
   const {status, button, video, reader} = getCameraDom();
+  liveReader?.stop?.();
+  liveReader = null;
+  button.closest?.('.scanner')?.querySelector('.scan-zoom')?.remove();
   scanPaused = false;
-  window.clearTimeout(cameraIdleTimer);
-  window.clearTimeout(scanResumeTimer);
   lastOcrCandidate = '';
   ocrHistory = [];
   _removeDbg();
@@ -1549,8 +1637,6 @@ async function stopCamera() {
   button.style.background = '';
   button.style.color = '';
   button.style.borderColor = '';
-  const pb = document.getElementById('pauseScanButton');
-  if (pb) { pb.style.display = 'none'; pb.textContent = '⏸ Pause'; pb.style.background = ''; pb.style.color = ''; pb.style.borderColor = ''; }
   for (const view of [
     {video: 'cameraPreview', reader: 'html5Reader', status: 'scannerStatus', button: 'cameraButton'},
     {video: 'searchCameraPreview', reader: 'searchHtml5Reader', status: 'searchScannerStatus', button: 'searchCameraButton'},
@@ -1596,9 +1682,11 @@ function html5ScannerConfig() {
 }
 
 // ── Audio / haptic feedback ───────────────────────────────────────────────────
+let beepContext;
 function playBeep() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = beepContext ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') void ctx.resume().catch(()=>{});
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
@@ -1635,48 +1723,21 @@ function normalizeScannedBarcode(code) {
   return digits;
 }
 
-// Resume decoding (called when the employee confirms/adds, or the item was
-// already placed). Cancels any pending safety resume and restarts the
-// "Quagga first" window so escalation is fresh.
-function resumeScanning() {
-  window.clearTimeout(scanResumeTimer);
-  if (!quaggaActive && !scannerStream && !html5Scanner && !nativeScanActive) return;
+function resumeScanning(skipPrevious=true) {
+  if (!hasActiveCamera()) return;
   scanPaused = false;
+  liveReader?.stop?.resume(skipPrevious);
+  updatePauseButton();
   quaggaStartedAt = Date.now();
-  bumpCameraActivity();
-  try { if (cameraUsageMode !== 'search') getCameraDom().status.textContent = 'Cadrez le code-barres'; } catch (_) {}
-}
-
-// Schedule a fallback resume so the scanner can never get stuck paused if the
-// employee walks away without confirming.
-function scheduleScanResume(ms) {
-  window.clearTimeout(scanResumeTimer);
-  scanResumeTimer = window.setTimeout(resumeScanning, ms);
-}
-
-// Keep the camera alive only while scanning is actually happening; release it
-// after CAMERA_IDLE_MS of no scans so a camera "left open" can't cook the phone.
-function bumpCameraActivity() {
-  window.clearTimeout(cameraIdleTimer);
-  if (scannerStream || html5Scanner || quaggaActive || nativeScanActive || zxingActive) {
-    cameraIdleTimer = window.setTimeout(autoStopIdleCamera, CAMERA_IDLE_MS);
-  }
-}
-
-async function autoStopIdleCamera() {
-  if (!(scannerStream || html5Scanner || quaggaActive || nativeScanActive || zxingActive)) return;
-  const statusEl = getCameraDom().status;
-  await stopCamera();   // fully releases the sensor → zero camera heat when idle
-  if (statusEl) statusEl.textContent = '💤 Caméra en veille (anti-surchauffe) — touchez « Ouvrir caméra » pour scanner';
+  getCameraDom().status.textContent = 'Cadrez le code-barres';
 }
 
 function onDecodedCode(decodedText, instant=false) {
   const rawValue = normalizeScannedBarcode(decodedText);
   if (!rawValue || scanPaused) return;
-  if (!confirmStableCameraBarcode(rawValue, instant)) return;
-  bumpCameraActivity();   // a real scan = active → keep the camera alive, reset idle timer
+  if (!liveReader && !confirmStableCameraBarcode(rawValue, instant)) return;
   lastOcrCandidate = '';
-  scanPaused = true;
+  holdScan();
   playBeep();
   vibratePhone();
   flashScannerSuccess();
@@ -1686,24 +1747,15 @@ function onDecodedCode(decodedText, instant=false) {
   if (cameraUsageMode === 'search') {
     if (typeof searchTimer !== 'undefined') window.clearTimeout(searchTimer);
     doSearchValue(rawValue);
-    scheduleScanResume(1500);   // search has no confirm step → resume shortly
+    resumeScanning();
+    getCameraDom().status.textContent = 'Lu : '+rawValue+' · Prêt pour le suivant';
   } else if (cameraUsageMode === 'expiry') {
     lookupExpiryFromInput(true, rawValue);
     try { getCameraDom().status.textContent = '✓ Lu — entrez la date'; } catch (_) {}
     // Keep this product locked in place until its date is saved or cleared.
-    // The camera itself still goes to sleep via the anti-overheating timer.
-    window.clearTimeout(scanResumeTimer);
   } else {
     lookupScanFromInput(true, rawValue);
-    // Mapping: stay PAUSED while the description loads and the employee confirms,
-    // so the camera stops decoding (no heat) until they actually act. The normal
-    // resume comes from finishConfirmed / "déjà sur ce rayon"; this is only a
-    // safety net if they walk away. The Pause button shows "▶ Reprendre" so they
-    // can re-scan immediately if the result is wrong.
     try { getCameraDom().status.textContent = '✓ Lu — confirmez pour scanner le suivant'; } catch (_) {}
-    const pb = document.getElementById('pauseScanButton');
-    if (pb) { pb.textContent = '▶ Reprendre'; pb.style.background = '#16a34a'; pb.style.color = 'white'; pb.style.borderColor = '#16a34a'; }
-    scheduleScanResume(30000);
   }
 }
 
@@ -1789,7 +1841,7 @@ function clearScanInput() {
   currentScanProduct = null;
   lastLookedUpBarcode = '';
   activeLookupBarcode = '';
-  scanPaused = false;
+  if (cameraUsageMode === 'scan') resumeScanning(false);
   resetCameraCandidate();
   persistScanDraft();
   if (scannerStream || html5Scanner) getCameraDom().status.textContent = 'Recherche code...';
@@ -1798,6 +1850,10 @@ function clearScanInput() {
 function clearSearchInput() {
   window.clearTimeout(searchTimer);
   document.getElementById('searchInput').value = '';
+  if (liveReader && !scanPaused) {
+    holdScan();
+    resumeScanning(false);
+  }
   if (typeof browseProducts === 'function') browseProducts(null);
   else document.getElementById('searchResults').innerHTML = '';
   if (scannerStream || html5Scanner) getCameraDom().status.textContent = 'Recherche code...';
@@ -1814,6 +1870,7 @@ function looksLikeCompleteRetailBarcode(value) {
 
 // ── Hardware scanner support ──────────────────────────────────────────────────
 function focusScanInput() {
+  if (liveReader) return;
   const input = document.getElementById('scanInput');
   if (input && document.getElementById('scan').classList.contains('active')) {
     input.focus({preventScroll: true});

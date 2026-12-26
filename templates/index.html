@@ -54,7 +54,7 @@
   <button class="tab active" id="tabBtn-search" onclick="switchTab('search')">Accueil</button>
   <button class="tab" id="tabBtn-client" onclick="window.location.assign('/')">Trouver</button>
   <button class="tab" id="tabBtn-expiry" onclick="switchTab('expiry')">Dates</button>
-  <button class="tab" id="tabBtn-scan" onclick="window.location.assign('/scan')">Scan</button>
+  <button class="tab" id="tabBtn-scan" onclick="window.location.assign('/scan?camera=1')">Scan</button>
   <button class="tab" id="tabBtn-add" onclick="switchTab('add')">Plan</button>
   <a class="tab" href="/caisse">{{ icon('banknote') }}<span>Caisse</span></a>
 </div>
@@ -90,6 +90,7 @@
       </div>
       <div class="scanner-bar">
         <span id="expiryScannerStatus" class="pill" role="status">Caméra arrêtée</span>
+        <button type="button" class="btn btn-inline live-pause" onclick="toggleScanPause()">Pause</button>
         <button class="btn btn-outline btn-inline" id="expiryTorchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche" aria-label="Lampe de poche">{{ icon('flashlight') }}</button>
         <input type="range" id="expiryZoomSlider" min="1" max="5" step="0.5" value="1" style="display:none;width:72px;accent-color:#c8102e" title="Zoom" oninput="applyZoom(this.value)">
         <span id="expiryZoomValue" style="display:none;font-size:12px;font-weight:700;min-width:32px;text-align:center;color:#c8102e;cursor:pointer" title="Réinitialiser le zoom" onclick="applyZoom(1);document.getElementById('expiryZoomSlider').value=1">1×</span>
@@ -195,7 +196,7 @@
     </div>
     <div class="scanner-bar">
       <span id="scannerStatus" class="pill" role="status">Caméra arrêtée</span>
-      <button class="btn btn-outline btn-inline" id="pauseScanButton" onclick="toggleScanPause()" style="display:none">⏸ Pause</button>
+      <button type="button" class="btn btn-inline live-pause" id="pauseScanButton" onclick="toggleScanPause()">Pause</button>
       <button class="btn btn-outline btn-inline" id="torchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche" aria-label="Lampe de poche">{{ icon('flashlight') }}</button>
       <input type="range" id="zoomSlider" min="1" max="5" step="0.5" value="1" style="display:none;width:72px;accent-color:#c8102e" title="Zoom" oninput="applyZoom(this.value)">
       <span id="zoomValue" style="display:none;font-size:12px;font-weight:700;min-width:32px;text-align:center;color:#c8102e;cursor:pointer" title="Cliquer pour reinitialiser" onclick="applyZoom(1);document.getElementById('zoomSlider').value=1">1×</span>
@@ -293,6 +294,7 @@
       </div>
       <div class="scanner-bar">
         <span id="searchScannerStatus" class="pill" role="status">Caméra arrêtée</span>
+        <button type="button" class="btn btn-inline live-pause" onclick="toggleScanPause()">Pause</button>
         <button class="btn btn-outline btn-inline" id="searchTorchButton" onclick="toggleTorch()" style="display:none" title="Lampe de poche" aria-label="Lampe de poche">{{ icon('flashlight') }}</button>
         <input type="range" id="searchZoomSlider" min="1" max="5" step="0.5" value="1" style="display:none;width:72px;accent-color:#c8102e" title="Zoom" oninput="applyZoom(this.value)">
         <span id="searchZoomValue" style="display:none;font-size:12px;font-weight:700;min-width:32px;text-align:center;color:#c8102e;cursor:pointer" title="Cliquer pour reinitialiser" onclick="applyZoom(1);document.getElementById('searchZoomSlider').value=1">1×</span>
@@ -417,6 +419,7 @@
         <button type="button" class="tool-icon" id="setup-light" hidden title="Lampe" aria-label="Lampe">{{ icon('flashlight') }}</button>
       </div>
       <div id="setup-camera-status" role="status"></div>
+      <button type="button" class="btn" id="setup-pause" hidden>Pause</button>
     </dialog>
   </div>
   <div id="plan-route" class="plan-view" hidden>

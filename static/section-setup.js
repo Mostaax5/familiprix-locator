@@ -119,19 +119,40 @@
     $('camera-title').textContent = title;
     $('camera-status').textContent = 'Ouverture de la caméra…';
     $('light').hidden = true;
+    $('pause').hidden = true;
+    let paused = false;
+    $('pause').textContent = 'Pause';
+    $('pause').onclick = () => {
+      paused = !paused;
+      if (paused) stop.pause();
+      else stop.resume();
+      $('pause').textContent = paused ? 'Reprendre' : 'Pause';
+      $('camera-status').textContent = paused ? 'Lecture en pause' : 'Cadrez un seul code-barres.';
+    };
     dialog.showModal();
     try {
       const {startScanner} = await import('./catalogue/scanner.js');
       if (readerId !== id) return;
       stop = startScanner(dialog.querySelector('video'), code => {
         if (readerId !== id) return;
-        closeCamera();
         input.value = code;
         invalidate();
-        if (anchors().every(a => a.value.trim())) void preview();
-      }, message => {
+        const next = anchors().find(a => !a.value.trim());
+        if (!next) {
+          closeCamera();
+          void preview();
+          return;
+        }
+        input = next;
+        $('camera-title').textContent = input.closest('label').querySelector('span').textContent;
+        $('camera-status').textContent = 'Lu : ' + code;
+        paused = true;
+        $('pause').textContent = 'Scanner le repère suivant';
+      }, (message, ended) => {
+        if (ended && readerId === id) $('pause').hidden = true;
         if (readerId === id) $('camera-status').textContent = message;
       }, controls => {
+        $('pause').hidden = false;
         function zoom(value) {
           for (const z of zooms) z.setAttribute('aria-pressed', String(Number(z.dataset.factor) === value));
           controls.zoom(value);

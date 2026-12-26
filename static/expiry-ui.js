@@ -84,7 +84,7 @@ async function setExpiryMode(mode) {
   scanButton?.classList.toggle('active', expiryViewMode === 'scan');
   boardButton?.classList.toggle('active', expiryViewMode === 'board');
   if (expiryViewMode === 'board') {
-    if (cameraUsageMode === 'expiry' && (scannerStream || html5Scanner || quaggaActive)) {
+    if (cameraUsageMode === 'expiry' && (window.hasActiveCamera?.() || scannerStream || html5Scanner || quaggaActive)) {
       await stopCamera();
     }
     await loadExpiryBoard();
@@ -150,7 +150,7 @@ async function lookupExpiryFromInput(focusDate=true, barcodeOverride='') {
     if (result) result.innerHTML = '<div class="msg error">Entrez ou scannez un UPC valide.</div>';
     return;
   }
-  cameraUsageMode = 'expiry';
+  if (window.hasActiveCamera?.() && cameraUsageMode === 'expiry') holdScan();
   if (input) input.value = barcode;
   const generation = ++expiryLookupGeneration;
   const localProduct = localExpiryProduct(barcode);
@@ -381,13 +381,11 @@ function finishExpiryEntry(message) {
   if (input) input.value = '';
   const result = document.getElementById('expiryLookupResult');
   if (result) result.innerHTML = `<div class="msg success">${esc(message)} Prêt pour le produit suivant.</div>`;
-  cameraUsageMode = 'expiry';
-  scanPaused = false;
-  resetCameraCandidate();
-  resumeScanning();
-  const status = document.getElementById('expiryScannerStatus');
-  if (status && (scannerStream || html5Scanner || quaggaActive || nativeScanActive || zxingActive)) {
-    status.textContent = 'Cadrez le prochain code-barres';
+  if (cameraUsageMode === 'expiry' && window.hasActiveCamera?.()) {
+    resetCameraCandidate();
+    resumeScanning();
+    document.getElementById('expiryScannerStatus').textContent = 'Cadrez le prochain code-barres';
+    return;
   }
   window.setTimeout(() => input?.focus({preventScroll: true}), 50);
 }
@@ -399,10 +397,11 @@ function clearExpiryLookup() {
   if (input) input.value = '';
   const result = document.getElementById('expiryLookupResult');
   if (result) result.innerHTML = '';
-  cameraUsageMode = 'expiry';
-  scanPaused = false;
-  resetCameraCandidate();
-  resumeScanning();
+  if (cameraUsageMode === 'expiry' && window.hasActiveCamera?.()) {
+    resetCameraCandidate();
+    resumeScanning(false);
+    return;
+  }
   window.setTimeout(() => input?.focus({preventScroll: true}), 50);
 }
 

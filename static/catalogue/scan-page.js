@@ -3,7 +3,7 @@ import {el, locationText} from "./view.js";
 
 const $ = id => document.getElementById(id);
 const parse = window.RetailCode.parse;
-let stop = () => {}, generation = 0, request, active, saving = false;
+let stop, paused = false, generation = 0, request, active, saving = false;
 const storage = new Promise((resolve, reject) => {
   const db = indexedDB.open("familiprix-scans-" + document.body.dataset.store, 1);
   db.onupgradeneeded = () => db.result.createObjectStore("packages", {keyPath:"key"});
@@ -45,7 +45,10 @@ function message(id, value, warning = false) {
 }
 
 function closeCamera() {
-  stop();
+  stop?.();
+  stop = null;
+  paused = false;
+  $("pause").hidden = true;
   $("viewer").hidden = true;
   $("zoom").hidden = true;
   $("open").hidden = false;
@@ -53,10 +56,17 @@ function closeCamera() {
   message("camera-status", "");
 }
 
+function pauseCamera() {
+  if (!stop) return;
+  stop.pause();
+  paused = true;
+  $("pause").textContent = "Reprendre";
+  message("camera-status", "Lecture en pause");
+}
+
 function reset() {
   ++generation;
   request?.abort();
-  closeCamera();
   active = null;
   $("capture").hidden = false;
   $("again").hidden = $("record").hidden = true;
@@ -70,20 +80,28 @@ function reset() {
 
 function openCamera() {
   if (saving) return;
+  if (active?.dirty && !$("details").hidden && !confirm("Abandonner les modifications de cette fiche ?")) return;
   reset();
-  const current = generation;
   $("barcode").value = "";
+  $("pause").textContent = "Pause";
+  paused = false;
+  window.scrollTo(0,0);
+  if (stop) {
+    stop.resume();
+    message("camera-status", "Cadrez un seul code-barres.");
+    return;
+  }
   $("viewer").hidden = false;
   $("open").hidden = true;
   $("flash").setAttribute("aria-pressed", "false");
   message("camera-status", "Ouverture de la caméra…");
-  stop = startScanner($("video"), code => {
-    if (generation === current) lookup(code, true);
+  const session = startScanner($("video"), code => {
+    if (!paused) lookup(code, true);
   }, (text, ended) => {
-    if (current !== generation) return;
     if (ended) closeCamera();
     message("camera-status", text);
   }, controls => {
+    $("pause").hidden = false;
     const buttons = [...$("zoom").querySelectorAll("button")];
     const select = zoom => {
       for (const button of buttons) button.setAttribute("aria-pressed", String(Number(button.dataset.zoom) === zoom));
@@ -107,6 +125,7 @@ function openCamera() {
       controls.torch(enabled);
     };
   });
+  if (!$("viewer").hidden) stop = session;
 }
 
 async function api(url, options = {}) {
@@ -234,6 +253,7 @@ async function findSources(item, sku = "") {
 
 async function lookup(value, decoded = false) {
   if (saving) return;
+  pauseCamera();
   reset();
   const digits = value.replace(/[\s-]/g,"");
   const expanded = !decoded && digits.length === 8 && parse(digits, "upc_e");
@@ -259,7 +279,11 @@ async function lookup(value, decoded = false) {
   $("barcode").value = code;
   $("barcode").blur();
   $("again").hidden = false;
-  $("capture").hidden = true;
+  $("capture").hidden = !stop;
+  if (stop) {
+    $("pause").textContent = "Scanner le suivant";
+    message("camera-status", "Code lu · " + code);
+  }
   $("history").open = false;
   message("feedback", decoded ? "Code lu. Recherche dans le catalogue…" : "Lecture du catalogue…");
   const saved = local("readonly", store => store.get(key)).catch(() => null);
@@ -371,8 +395,9 @@ $("details").onsubmit = async e => {
 
 for (const id of ["open", "again", "next"]) $(id).onclick = openCamera;
 $("stop").onclick = closeCamera;
+$("pause").onclick = () => paused ? openCamera() : pauseCamera();
 $("lookup").onsubmit = e => {e.preventDefault(); lookup($("barcode").value);};
-$("barcode").oninput = () => {if (active) reset();};
+$("barcode").oninput = () => { pauseCamera(); if (active) reset(); };
 $("details").oninput = event => {
   if (event.target.id === "confirm" || event.target.type === "file") return;
   dirty();
@@ -419,4 +444,4 @@ $("photo").onchange = async e => {
 };
 window.addEventListener("pagehide", () => { closeCamera(); request?.abort(); });
 void historyList();
-if (location.search === "?camera=1") openCamera();
+if (new URLSearchParams(location.search).get("camera") === "1") openCamera();

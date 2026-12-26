@@ -82,6 +82,13 @@ html:has([data-public-demo]) {scroll-padding-top:calc(178px + env(safe-area-inse
 .scanner-bar label.btn {width:50px;border-color:#bdc9d5;color:var(--muted);padding:0}
 .scanner-bar .secondary {background:var(--brand);padding-inline:20px;order:-1;font-weight:700;font-size:16px}
 .scanner.is-running .scanner-viewport {border-radius:8px;margin-bottom:10px}
+.scanner:not(.is-running) .live-pause, .scanner:not(.is-running) .scan-zoom, #setup-pause[hidden] {display:none}
+.scanner.is-running .scanner-bar .live-pause {order:-2;min-width:105px;background:var(--brand);color:white}
+.scanner.is-running .scanner-bar .secondary {background:white;color:var(--ink);border:1px solid var(--line)}
+.scanner.is-running .pill {order:2;flex-basis:100%;white-space:normal}
+.scan-zoom {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:10px;padding:3px;background:#eef1f5;border-radius:8px}
+.scan-zoom button {background:transparent;color:#20242b;border:0;border-radius:6px;min-height:44px;font-weight:650;font-size:16px;cursor:pointer}
+.scan-zoom button[aria-pressed=true] {background:var(--brand);color:white}
 .search-tools:has(.is-running) {display:block}
 .search-tools .is-running {margin-top:10px}
 .brand-filters {display:flex;flex-wrap:wrap;gap:8px}

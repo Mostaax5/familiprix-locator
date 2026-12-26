@@ -158,6 +158,9 @@ function startScanAt(aisle, side, section, shelf, position='') {
   const secEl = document.getElementById('rayonSection'); if (secEl) secEl.value = String(section || '1');
   const shEl  = document.getElementById('rayonShelf');   if (shEl)  shEl.value  = String(shelf);
   updateRayonCtx();
+  if (document.getElementById('scan')?.classList.contains('active') && !hasActiveCamera()) {
+    void toggleCamera();
+  }
 }
 
 function nextRayonPosition() {
@@ -365,6 +368,7 @@ async function lookupScanFromInput(force=false, barcodeOverride='') {
   if (!barcode) return;
   if (document.getElementById('scanInput').value.trim() !== barcode) setScannedBarcode(barcode);
   if (scanSaving || (!force && barcode === lastLookedUpBarcode)) return;
+  if (window.hasActiveCamera?.() && cameraUsageMode === 'scan') holdScan();
   resetScanLookup();
   if (!/^\d{6,14}$/.test(barcode)) {
     div.innerHTML = '<div class="msg error">Vérifiez le code-barres complet.</div>';
@@ -409,7 +413,10 @@ async function lookupScanFromInput(force=false, barcodeOverride='') {
     // "Ajouter encore" button visible so they can add another facing anytime.
     const version = scanLookupVersion;
     window.setTimeout(() => {
-      if (version === scanLookupVersion && !scanSaving) { lastLookedUpBarcode = ''; resumeScanning(); }
+      if (version === scanLookupVersion && !scanSaving && cameraUsageMode === 'scan') {
+        lastLookedUpBarcode = '';
+        resumeScanning();
+      }
     }, 2500);
     return;
   }
@@ -697,13 +704,11 @@ function finishConfirmed(message, brand, filledPos) {
     refreshRayonList();
     updateRayonCtx(); // refresh P→N indicator in badge
   }
-  window.setTimeout(() => {
+  if (cameraUsageMode === 'scan') {
     resetCameraCandidate();
-    const pb = document.getElementById('pauseScanButton');
-    if (pb) { pb.textContent = '⏸ Pause'; pb.style.background = ''; pb.style.color = ''; pb.style.borderColor = ''; }
-    resumeScanning();   // confirmed → resume decoding for the next item
+    resumeScanning();
     focusScanInput();
-  }, 1200);
+  }
 }
 
 window.AppScan = { lookupScanFromInput, updateRayonCtx, updateRayonSideOptions, refreshRayonList, finishConfirmed };
