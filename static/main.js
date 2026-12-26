@@ -439,7 +439,8 @@ async function bootApp() {
   updateNetworkStatus();
   updateLockUi();
   await initializeAuth();
-  const setup = window.location.hash === '#initialiser' && isUnlocked();
+  const updating = window.location.hash === '#mises-a-jour';
+  const setup = (updating || window.location.hash === '#initialiser') && isUnlocked();
   if (setup || window.location.hash === '#placement') {
     window.history.replaceState(null, '', '/operations');
     if (isUnlocked()) localStorage.setItem(STORAGE_KEYS.activeTab, setup ? 'add' : 'scan');
@@ -451,7 +452,7 @@ async function bootApp() {
   }).finally(() => { _appLoadPromise = null; });
   await _appLoadPromise;
   if (setup && document.getElementById('add')?.classList.contains('active')) {
-    showPlanPanel('setup');
+    showPlanPanel(updating ? 'import' : 'setup');
   }
 }
 
@@ -460,13 +461,13 @@ bootApp();
 // A direct link reopened in the same tab only changes the fragment.
 window.addEventListener('hashchange', async () => {
   const fragment = window.location.hash;
-  if (fragment !== '#initialiser' && fragment !== '#placement') return;
+  if (!['#initialiser','#placement','#mises-a-jour'].includes(fragment)) return;
   if (_appLoadPromise) await _appLoadPromise;
   if (window.location.hash !== fragment) return;
   window.history.replaceState(null, '', '/operations');
   if (fragment === '#placement') return switchTab('scan');
   await switchTab('add');
-  if (isUnlocked()) showPlanPanel('setup');
+  if (isUnlocked()) showPlanPanel(fragment === '#mises-a-jour' ? 'import' : 'setup');
 });
 
 // Enforce session expiry even with no navigation: every 30s, if the session has

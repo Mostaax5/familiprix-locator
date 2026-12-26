@@ -46,7 +46,8 @@ def index_planogram(db, products, metadata):
     if added:
         db.executemany("INSERT INTO planogram_anchors(gtin,digest,shelf) VALUES(?,?,?)",
                        [(code, digest, shelf) for code, shelf in sorted(anchors) if code])
-    return {"success": True, "duplicate": not added, "count": len(rows)}
+    return {"success": True, "duplicate": not added, "count": len(rows),
+            "digest": digest, "plano": metadata}
 
 
 def find_section(db, scans, shelf_count=None, *, zones=False):

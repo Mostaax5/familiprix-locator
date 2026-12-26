@@ -475,8 +475,19 @@
 
   </div>
   <div id="plan-import" class="plan-view" hidden>
+  <div data-owner-only class="card" id="update-plan">
+    <div class="section-title">Mettre à jour le plan existant</div>
+    <div class="tool-row">
+      <button class="btn btn-inline" type="button" id="update-pick">{{ icon('file-up') }} Analyser les PDF</button>
+      <input type="file" id="update-files" accept=".pdf,application/pdf" multiple hidden>
+      <button class="btn btn-inline btn-outline" type="button" id="update-stop" hidden>Arrêter</button>
+    </div>
+    <p role="status" id="update-status">Recherche par UPC dans les allées existantes. Aucun déplacement sans confirmation.</p>
+    <div id="update-list"></div>
+    <button type="button" class="btn" id="update-confirm" hidden>Appliquer la sélection</button>
+  </div>
   <div data-owner-only class="card">
-    <div class="section-title">Importer un planogramme PDF</div>
+    <div class="section-title">Importation manuelle</div>
     <div class="section-note">Importez le PDF de planogramme Familiprix. Choisissez l’allée, le côté et la section de départ — les produits sont insérés tablette par tablette, position par position, dans l’ordre du planogramme.</div>
 
     <div class="tool-row">
@@ -836,6 +847,7 @@
 <script src="/static/scan-ui.js{{ asset_q }}"></script>
 <script src="/static/expiry-ui.js{{ asset_q }}"></script>
 <script src="/static/layout-ui.js{{ asset_q }}"></script>
+<script src="/static/planogram-updates.js{{ asset_q }}"></script>
 <script src="/static/shelf-vision.js{{ asset_q }}"></script>
 <script src="/static/section-zones.js{{ asset_q }}"></script>
 <script src="/static/section-photos.js{{ asset_q }}"></script>

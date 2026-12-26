@@ -7543,7 +7543,55 @@ def setup_section():
     return result
 
 
-def _apply_planogram_import(data, username, initializing=False, section_photo_data=None):
+@products_bp.post("/api/import/planogram-update")
+def update_existing_planogram():
+    from flask import g
+    from domain.planogram_updates import suggest
+    import jobs
+
+    data = request.get_json() or {}
+    job_id = data.get("job") if isinstance(data, dict) else None
+    if not isinstance(job_id, str) or not job_id.startswith("library-") or len(job_id) != 40:
+        return jsonify(error="Analyse invalide."), 400
+    job = jobs.status(job_id)
+    if (not job or job["owner"] != str(getattr(g, "auth_session_hash", ""))
+            or job["status"] != "done" or not job.get("digest")):
+        return jsonify(error="Analyse indisponible. Rechargez le PDF."), 404
+    db = get_db()
+    applying = "preview" in data
+    if applying:
+        username, error = require_editor()
+        if error:
+            return error
+        # Serialize the short recheck and write, not PDF parsing or employee review.
+        if db.backend == "postgres":
+            db.execute("LOCK TABLE aisle_layouts, products IN SHARE ROW EXCLUSIVE MODE")
+        else:
+            db.execute("BEGIN IMMEDIATE")
+    try:
+        doc = db.execute("SELECT products FROM planogram_library WHERE digest=?",
+                         (job["digest"],)).fetchone()
+        if not doc:
+            return jsonify(error="PDF absent de la bibliothèque."), 404
+        items = json.loads(doc["products"])
+        meta = job["plano"]
+        result = suggest(db, items, meta, job["digest"], fixture_for_side)
+        if not applying:
+            return jsonify(success=True, plano=meta, **result)
+        if not result.get("preview") or result["preview"] != data["preview"]:
+            return jsonify(error="Le plan a changé. Réanalysez le PDF avant de confirmer."), 409
+        section, shelf = result["path"][0]
+        payload = dict(aisle=result["aisle"], side=result["side"], start_section=section,
+                       start_tablette=shelf, section_direction=result["direction"],
+                       tablette_start=items[0]["tablette"], tablette_end=items[-1]["tablette"],
+                       replace_existing=True, products=items, plano=meta)
+        return _apply_planogram_import(payload, username, update_path=result["path"])
+    finally:
+        if applying:
+            db.rollback()  # successful imports commit internally; release locks on all early returns
+
+
+def _apply_planogram_import(data, username, initializing=False, section_photo_data=None, update_path=None):
     aisle          = str(data.get("aisle", "")).strip()
     side           = str(data.get("side", "Droite")).strip()
     try:
@@ -7794,6 +7842,21 @@ def _apply_planogram_import(data, username, initializing=False, section_photo_da
         if len(values) == 1:
             image_by_barcode[key] = next(iter(values))
 
+    retained = {}
+    if update_path:
+        from domain.planogram_updates import differences
+        if overflow or not placements or touched_shelves != {(str(s),str(t)) for s,t in update_path}:
+            return jsonify(error="La destination ne correspond plus au PDF."), 409
+        old = {tuple(map(int,k)):v for k,v in existing_slots.items() if k[:2] in touched_shelves}
+        incoming = {(s,t,p):line["p"] for s,t,p,line in placements}
+        retained, _, _ = differences(old, incoming)
+        retained_ids = set(retained.values())
+        # Keep the row id, manual edits, regulatory links and stock flags even on swaps.
+        moves = [(s,t,p,pid) for (s,t,p),pid in retained.items() if
+                 existing_slots.get((str(s),str(t),str(p)),{}).get("id") != pid]
+        if moves:
+            db.executemany("UPDATE products SET position=? WHERE id=?",
+                           [(f"moving-{pid}",pid) for _,_,_,pid in moves])
     replaced_removed = 0
     if replace and touched_shelves:
         replaced_rows = []
@@ -7805,15 +7868,22 @@ def _apply_planogram_import(data, username, initializing=False, section_photo_da
                 if is_fixture
                 else (section_s, shelf_s) in touched_shelves
             )
-            if is_touched:
+            if is_touched and (not update_path or existing["id"] not in retained_ids):
                 replaced_rows.append(existing)
         replaced_removed = archive_and_delete_products(
             db, replaced_rows, username, now
         )
 
+    if update_path and moves:
+        db.executemany("""UPDATE products SET section=?, shelf=?, position=?, modified_by=?, modified_at=?
+                          WHERE id=?""",
+                       [(str(s),str(t),str(p),username,now,pid) for s,t,p,pid in moves])
     pending_insert_values = []
     pending_post_import = []
     for (sec_no, shelf_no, pos_no, ln) in placements:
+        if (sec_no, shelf_no, pos_no) in retained:
+            imported += 1
+            continue
         p = ln["p"]
         section_s, shelf_s, position_s = str(sec_no), str(shelf_no), str(pos_no)
         name     = str(p.get("name", "")).strip()

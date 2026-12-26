@@ -52,6 +52,74 @@ def seed(*plans):
         db.close()
 
 
+UPDATE = '/api/import/planogram-update'
+
+
+def test_short_store_codes_need_exact_retailer_code():
+    from domain.planogram_updates import identity
+    pdf = dict(barcode='77159011925', code_familiprix='032344')
+    assert identity(pdf)
+    assert identity(pdf) == identity(dict(barcode=pdf['barcode'], product_code='032344'))
+    assert identity(pdf) != identity(dict(barcode=pdf['barcode'], product_code='32344'))
+    assert not identity(dict(barcode=pdf['barcode']))
+    assert identity(dict(barcode=TOP)) == identity(dict(barcode='0'+TOP))
+
+
+def update_fixture(client, monkeypatch, version='2'):
+    stock = [(2, 1, TOP), (2, 2, MID), (1, 1, LOWER), (1, 2, OTHER)]
+    db = database.connect_db()
+    db.execute("INSERT INTO aisle_layouts (aisle,max_section,max_shelf,max_position) VALUES ('8','2','1','2')")
+    db.executemany("""INSERT INTO products(name,aisle,side,section,shelf,position,barcode,is_plano,in_stock)
+                      VALUES ('Correction','8','Droite',?,'1',?,?,1,0)""", stock)
+    db.execute("""INSERT INTO planogram_imports
+                  (created_at,store,employee,plano_number,plano_version,aisle,side,section,tablette_start,tablette_end,imported,skipped)
+                  VALUES ('now','X','Y','31','1','8','Droite','2','1','2',4,0)""")
+    db.commit()
+    db.close()
+    incoming = [dict(tablette=t,position=p,barcode=c,name='nouveau') for t,p,c in
+                [(1,1,MID),(1,2,'0'+TOP),(2,1,LOWER),(2,2,'070942002011')]]
+    monkeypatch.setattr('routes.import_export._parse_planogram_file',
+                        lambda path: (incoming, {'number':'31','version':version}, 'fixture'))
+    response = client.post('/api/import/planogram-library', data={'file':(io.BytesIO(b'%PDF-1.6'),'random.pdf')})
+    assert jobs.run_once()
+    return dict(job=response.json['job'])
+
+
+def test_update_swap_and_archive(client, monkeypatch):
+    body = update_fixture(client, monkeypatch)
+    preview = client.post(UPDATE,json=body).json
+    assert preview.get('preview'), preview
+    assert preview['direction']=='descending' and preview['path']==[[2,1],[1,1]]
+    assert sorted(c[0] for c in preview['changes'])==['add','move','move','remove']
+    body['preview']=preview['preview']
+    result=client.post(UPDATE,json=body)
+    assert result.status_code==200, result.json
+    assert result.json['replaced_removed']==1
+    db=database.connect_db()
+    p=db.execute("SELECT * FROM products WHERE id=1").fetchone()
+    assert p['barcode']==TOP and p['name']=='Correction' and p['position']=='2' and p['in_stock']==0
+    assert db.execute("SELECT COUNT(*) AS n FROM products").fetchone()['n']==4
+    db.close()
+    assert client.post(UPDATE,json=body).status_code==409
+
+
+def test_update_refuses_stale_ambiguous_and_old(client, monkeypatch):
+    body=update_fixture(client,monkeypatch)
+    result=client.post(UPDATE,json=body).json
+    db=database.connect_db()
+    db.execute("UPDATE products SET name='changed' WHERE id=1")
+    db.commit()
+    assert client.post(UPDATE,json=dict(body,preview=result['preview'])).status_code==409
+    db.execute("UPDATE planogram_imports SET plano_version='3'")
+    db.commit()
+    assert 'antérieure' in client.post(UPDATE,json=body).json['message']
+    db.execute("""INSERT INTO products(name,aisle,side,section,shelf,position,barcode,is_plano)
+                  SELECT name,aisle,'Gauche',section,shelf,position,barcode,is_plano FROM products""")
+    db.commit()
+    db.close()
+    assert 'Plusieurs' in client.post(UPDATE,json=body).json['message']
+
+
 def test_library_job_duplicates_and_access(client, monkeypatch):
     url = '/api/import/planogram-parse'
     monkeypatch.setattr('routes.import_export._parse_planogram_file',
