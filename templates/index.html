@@ -478,9 +478,10 @@
   <div data-owner-only class="card" id="update-plan">
     <div class="section-title">Mettre à jour le plan existant</div>
     <div class="tool-row">
-      <button class="btn btn-inline" type="button" id="update-pick">{{ icon('file-up') }} Analyser les PDF</button>
+      <button class="btn btn-inline" type="button" id="update-pick">{{ icon('file-up') }} Ajouter un ou plusieurs PDF</button>
       <input type="file" id="update-files" accept=".pdf,application/pdf" multiple hidden>
       <button class="btn btn-inline btn-outline" type="button" id="update-stop" hidden>Arrêter</button>
+      <button class="btn btn-inline btn-outline" type="button" id="update-clear" hidden>Vider la liste</button>
     </div>
     <p role="status" id="update-status">Recherche par UPC dans les allées existantes. Aucun déplacement sans confirmation.</p>
     <div id="update-list"></div>
@@ -492,10 +493,13 @@
 
     <div class="tool-row">
       <label class="btn btn-outline btn-inline" style="cursor:pointer">
-        📋 Choisir le PDF du planogramme
-        <input type="file" accept=".pdf,application/pdf" style="display:none" onchange="parsePlanogramPDF(this)"/>
+        {{ icon('file-up') }} Ajouter un ou plusieurs PDF
+        <input type="file" id="planoFiles" accept=".pdf,application/pdf" multiple hidden onchange="parsePlanogramPDF(this)"/>
       </label>
+      <button type="button" id="planoNext" class="btn btn-inline btn-outline" hidden onclick="nextManualPlanogram()">PDF suivant</button>
+      <button type="button" id="planoClear" class="btn btn-inline btn-outline" hidden onclick="clearManualPlanograms()">Vider la liste</button>
     </div>
+    <div id="planoCurrent" role="status"></div>
     <div id="planoMsg" style="min-height:18px;font-size:13px;margin-top:6px"></div>
 
     <div id="planoConfig" style="display:none">

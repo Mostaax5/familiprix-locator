@@ -775,6 +775,27 @@ async function run() {
   assert(context.fakeMapContent.innerHTML.includes('planStructureMoveStatus'));
   assert(context.fakeMapContent.innerHTML.includes('data-structure-kind="aisle"'));
   assert(context.fakeMapContent.innerHTML.includes('Fin du magasin'));
+  const queueControls = {};
+  context.document.getElementById = id => queueControls[id] ??= {style: {}};
+  context.confirm = () => true;
+  const opened = [];
+  context.openManualPdf = name => opened.push(name);
+  vm.runInContext(`
+    readManualPlanogram = () => {
+      manualPdfNumber++;
+      openManualPdf(manualPdfs[0].name);
+      showManualQueue();
+    };
+    parsePlanogramPDF({files:[{name:'A.pdf'}, {name:'B.pdf'}]});
+    parsePlanogramPDF({files:[{name:'C.pdf'}]});
+  `, context);
+  assert.deepStrictEqual(opened, ['A.pdf']);
+  assert.strictEqual(queueControls.planoCurrent.textContent, 'PDF 1 sur 3 · A.pdf');
+  vm.runInContext('nextManualPlanogram(); nextManualPlanogram()', context);
+  assert.deepStrictEqual(opened, ['A.pdf','B.pdf','C.pdf']);
+  assert(queueControls.planoNext.hidden);
+  vm.runInContext('clearManualPlanograms()', context);
+  assert.strictEqual(queueControls.planoCurrent.textContent, '');
   console.log('layout autosave tests passed');
 }
 

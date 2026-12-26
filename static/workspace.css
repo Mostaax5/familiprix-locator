@@ -34,7 +34,9 @@ html:has([data-public-demo]) {scroll-padding-top:calc(178px + env(safe-area-inse
 .workspace-header .tab {display:flex;align-items:center;justify-content:center;gap:8px;min-height:51px;font-size:16px;margin:0;padding:8px 0;color:var(--muted)}
 .workspace-header .tab:hover {background:#fafbfc}
 .workspace-header a.tab {text-decoration:none}
-#update-plan [hidden] {display:none!important}
+#update-plan [hidden], #planoNext[hidden], #planoClear[hidden], #planoFiles[hidden] {display:none!important}
+#planoCurrent {overflow-wrap:anywhere;font-weight:650}
+#planoCurrent:not(:empty) {margin-top:12px}
 #update-plan p {margin:10px 0;color:var(--muted)}
 #update-list article {padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 #update-list label {display:flex;align-items:center;gap:10px;min-height:44px;font-weight:650}

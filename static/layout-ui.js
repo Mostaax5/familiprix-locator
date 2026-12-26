@@ -4611,14 +4611,52 @@ async function stopRegulatorySync() {
   if (msg) msg.textContent = 'Arrêt demandé…';
 }
 
-// Token so an old poll loop stops cleanly if the user picks another PDF.
-let _planoParseToken = 0;
+const manualPdfs = [];
+let manualPdfNumber = 0, manualReading = false, manualSaved = false;
 
-async function parsePlanogramPDF(input) {
-  const file = input.files[0];
+function showManualQueue() {
+  const next = document.getElementById('planoNext');
+  const clear = document.getElementById('planoClear');
+  const busy = manualReading || document.getElementById('planoImportBtn').disabled;
+  next.hidden = manualPdfs.length < 2;
+  clear.hidden = !manualPdfs.length;
+  next.disabled = clear.disabled = busy;
+  document.getElementById('planoCurrent').textContent = manualPdfs.length
+    ? `PDF ${manualPdfNumber} sur ${manualPdfNumber + manualPdfs.length - 1} · ${manualPdfs[0].name}` : '';
+}
+
+function clearManualPlanograms() {
+  if (manualReading || document.getElementById('planoImportBtn').disabled) return;
+  if (!confirm('Vider la liste des PDF manuels ? Les importations enregistrées seront conservées.')) return;
+  manualPdfs.length = manualPdfNumber = 0;
+  planoData = null;
+  document.getElementById('planoConfig').style.display = 'none';
+  document.getElementById('planoMsg').textContent = '';
+  showManualQueue();
+}
+
+function nextManualPlanogram() {
+  if (manualPdfs.length < 2 || manualReading || document.getElementById('planoImportBtn').disabled) return;
+  if (planoData && !manualSaved && !confirm('Passer au PDF suivant sans importer ce planogramme ?')) return;
+  manualPdfs.shift();
+  void readManualPlanogram();
+}
+
+function parsePlanogramPDF(input) {
+  const start = !manualPdfs.length;
+  manualPdfs.push(...input.files);
   input.value = '';
-  if (!file) return;
-  const token = ++_planoParseToken;
+  if (start && manualPdfs.length) return readManualPlanogram();
+  showManualQueue();
+}
+
+async function readManualPlanogram() {
+  const file = manualPdfs[0];
+  manualPdfNumber++;
+  manualReading = true;
+  manualSaved = false;
+  showManualQueue();
+  document.getElementById('planoImportMsg').textContent = '';
   const msg = document.getElementById('planoMsg');
   msg.textContent = 'Envoi du PDF…';
   msg.style.color = '#64748b';
@@ -4642,7 +4680,6 @@ async function parsePlanogramPDF(input) {
     let pollDelay = 150;
     while (Date.now() - t0 < 8 * 60 * 1000) {           // up to 8 min for a huge plano
       await new Promise(r => setTimeout(r, pollDelay));
-      if (token !== _planoParseToken) return;           // user picked another PDF
       let sj = null;
       try {
         const sr = await secureFetch(`/api/import/planogram-parse/status/${up.job}`, {cache: 'no-store'});
@@ -4669,7 +4706,6 @@ async function parsePlanogramPDF(input) {
       msg.style.color = '#c8102e';
       return;
     }
-    if (token !== _planoParseToken) return;
     planoData = data;
     // Every parsed line is a plano product by default (editable in the preview).
     (planoData.products || []).forEach(p => { if (p.is_plano === undefined) p.is_plano = true; });
@@ -4679,7 +4715,10 @@ async function parsePlanogramPDF(input) {
     const directionSelect = document.getElementById('planoSectionDirection');
     if (directionSelect) directionSelect.value = 'auto';
     const aisleSelect = document.getElementById('planoAisle');
-    aisleSelect.innerHTML = mapLayouts.map(l=>`<option value="${esc(l.aisle)}">${esc(l.aisle)}</option>`).join('');
+    const choose = manualPdfNumber > 1 || manualPdfs.length > 1;
+    aisleSelect.innerHTML = (choose ? '<option value="">Choisir une allée</option>' : '') +
+      mapLayouts.map(l=>`<option value="${esc(l.aisle)}">${esc(l.aisle)}</option>`).join('');
+    document.getElementById('planoStartTablette').value = 1;
     const sum = Object.entries(data.tablettes).map(([t,n])=>`T${esc(t)}:${esc(n)}`).join(' | ');
     msg.innerHTML = `<strong style="color:#16a34a">${esc(data.count)} produits</strong> trouvés — ${sum}`;
     msg.style.color = '#16a34a';
@@ -4688,6 +4727,9 @@ async function parsePlanogramPDF(input) {
   } catch(e) {
     msg.textContent = 'Erreur réseau.';
     msg.style.color = '#c8102e';
+  } finally {
+    manualReading = false;
+    showManualQueue();
   }
 }
 
@@ -5004,7 +5046,18 @@ function reimportIncludingNonStock() {
 }
 
 async function importPlanogram() {
-  if (!planoData) return;
+  if (!planoData || document.getElementById('planoImportBtn').disabled) return;
+  try {
+    await saveManualPlanogram();
+  } finally {
+    const btn = document.getElementById('planoImportBtn');
+    btn.disabled = false;
+    btn.textContent = 'Importer dans le plan';
+    showManualQueue();
+  }
+}
+
+async function saveManualPlanogram() {
   const aisle   = document.getElementById('planoAisle').value;
   if (!aisle) { document.getElementById('planoImportMsg').textContent = 'Choisissez une allée.'; return; }
   const side       = document.getElementById('planoSide').value;
@@ -5027,6 +5080,7 @@ async function importPlanogram() {
 
   const btn = document.getElementById('planoImportBtn');
   btn.disabled = true; btn.textContent = 'Importation…';
+  showManualQueue();
   const msg = document.getElementById('planoImportMsg');
   msg.textContent = '';
 
@@ -5043,21 +5097,18 @@ async function importPlanogram() {
   if (_layoutAutoSaveInFlight.has(aisleKey)) {
     msg.textContent = 'La sauvegarde du plan prend trop de temps. Attendez un instant avant de relancer l’importation.';
     msg.style.color = '#c8102e';
-    btn.disabled = false; btn.textContent = 'Importer dans le plan';
     return;
   }
   if (dirtyLayoutAisles.has(aisleKey)) await autoSaveAisleLayout(aisleKey);
   if (dirtyLayoutAisles.has(aisleKey)) {
     msg.textContent = 'Le plan du magasin doit être sauvegardé avant l’importation. Réessayez lorsque la sauvegarde est terminée.';
     msg.style.color = '#c8102e';
-    btn.disabled = false; btn.textContent = 'Importer dans le plan';
     return;
   }
   const layout = getMutableLayout(aisleKey);
   if (!layout) {
     msg.textContent = 'Le plan de cette allée doit être rechargé avant l’importation.';
     msg.style.color = '#c8102e';
-    btn.disabled = false; btn.textContent = 'Importer dans le plan';
     return;
   }
 
@@ -5082,6 +5133,7 @@ async function importPlanogram() {
       })
     });
     if (res.ok && data.success) {
+      manualSaved = true;
       const errTxt  = data.errors > 0 ? `, ${data.errors} erreur(s)` : '';
       const overflowShelves = Number(data.overflow_shelves ?? data.overflow ?? 0);
       const overflowProducts = Number(data.overflow_products ?? 0);
@@ -5130,7 +5182,6 @@ async function importPlanogram() {
   } catch(e) {
     msg.textContent = 'Erreur réseau.'; msg.style.color = '#c8102e';
   }
-  btn.disabled = false; btn.textContent = 'Importer dans le plan';
 }
 
 async function loadPlanogramHistory(force=false) {

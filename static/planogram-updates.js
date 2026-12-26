@@ -2,7 +2,8 @@
   const el = id => document.getElementById('update-' + id);
   const files = el('files'), pick = el('pick'), stop = el('stop'), apply = el('confirm');
   const status = el('status'), list = el('list');
-  let ready = [], cancelled = false;
+  const clear = el('clear'), pending = [], seen = new Set();
+  let ready = [], cancelled = false, running = false, processed = 0;
   const endpoint = '/api/import/planogram-update';
   function add(parent, tag, text, cls='') {
     const node = document.createElement(tag);
@@ -58,20 +59,41 @@
     ready.push({row,box,keys,job,preview,aisle,side,removals:changes.filter(c=>c[0]==='remove').length});
   }
   pick.onclick = () => files.click();
-  stop.onclick = () => { cancelled=true; stop.disabled=true; status.textContent='Fin du PDF en cours…'; };
-  files.onchange = async () => {
-    const inputs = Array.from(files.files);
-    files.value='';
-    if (!inputs.length || pick.disabled) return;
+  clear.onclick = () => {
+    if (running || pick.disabled) return;
     ready=[];
-    cancelled=false;
-    pick.disabled=true;
-    stop.hidden=stop.disabled=false;
-    apply.hidden=true;
+    processed=0;
+    seen.clear();
     list.replaceChildren();
-    for (const [i,file] of inputs.entries()) {
-      if (cancelled) break;
-      status.textContent='Analyse '+(i+1)+'/'+inputs.length+' · '+file.name;
+    clear.hidden=apply.hidden=true;
+    status.textContent='Liste vidée. Les emplacements et la bibliothèque sont conservés.';
+  };
+  stop.onclick = () => {
+    cancelled=true;
+    pending.length=0;
+    stop.disabled=pick.disabled=true;
+    status.textContent='Fin du PDF en cours…';
+  };
+  files.onchange = () => {
+    if (!pick.disabled) pending.push(...files.files);
+    files.value='';
+    if (!pending.length) return;
+    if (running) {
+      status.textContent='Analyse en cours · '+pending.length+' PDF en attente';
+      return;
+    }
+    void analyse();
+  };
+  async function analyse() {
+    running=true;
+    cancelled=false;
+    stop.hidden=stop.disabled=false;
+    clear.hidden=apply.hidden=true;
+    ready.forEach(r=>r.box.disabled=true);
+    while (pending.length) {
+      const file=pending.shift();
+      processed++;
+      status.textContent='Analyse '+processed+'/'+(processed+pending.length)+' · '+file.name;
       const row=add(list,'article','');
       add(row,'strong',file.name);
       try {
@@ -79,21 +101,32 @@
         form.append('file',file);
         const {job}=await api('/api/import/planogram-library',form);
         const start=Date.now();
+        let result;
         for (;;) {
           await new Promise(r=>setTimeout(r,Date.now()-start<3000?400:1200));
-          const result=await api('/api/import/planogram-parse/status/'+job);
+          result=await api('/api/import/planogram-parse/status/'+job);
           if (result.status==='done') break;
           if (Date.now()-start>360000) throw new Error('Lecture trop longue. Réessayez plus tard.');
         }
+        const key=JSON.stringify([result.digest,result.plano?.number,result.plano?.version]);
+        if (result.digest && seen.has(key)) {
+          add(row,'p','PDF déjà analysé dans cette liste.','attention');
+          continue;
+        }
         display(row,job,await api(endpoint,{job}));
+        if (result.digest) seen.add(key);
       } catch(e) { add(row,'p',e.message,'attention'); }
     }
     const usage = new Map();
     for (const r of ready) for (const k of r.keys) usage.set(k,(usage.get(k)||0)+1);
     for (const r of ready) {
       r.box.disabled=false;
-      r.box.checked=!r.keys.some(k=>usage.get(k)>1);
-      if (!r.box.checked) add(r.row,'p','Même numéro ou tablettes communes : choisissez un seul PDF.','attention');
+      const conflict=r.keys.some(k=>usage.get(k)>1);
+      if (conflict && !r.warned) {
+        r.warned=true;
+        r.box.checked=false;
+        add(r.row,'p','Même numéro ou tablettes communes : choisissez un seul PDF.','attention');
+      } else if (!r.box.onchange) r.box.checked=!conflict;
       r.box.onchange=()=>{
         if (r.box.checked) for (const other of ready) {
           if (other!==r && other.keys.some(k=>r.keys.includes(k))) other.box.checked=false;
@@ -101,18 +134,18 @@
         summarize();
       };
     }
-    pick.disabled=false;
+    running=pick.disabled=clear.hidden=false;
     stop.hidden=true;
     apply.hidden=!ready.length;
-    status.textContent=(cancelled?'Analyse arrêtée. ':'')+ready.length+' proposition(s). Aucun emplacement modifié.';
+    status.textContent=(cancelled?'Analyse arrêtée. ':'')+processed+' fichier(s) traité(s) · '+ready.length+' proposition(s). Aucun emplacement modifié.';
     summarize();
-  };
+  }
   apply.onclick = async () => {
     const batch=selected();
-    if (!batch.length || apply.disabled) return;
+    if (!batch.length || apply.disabled || running) return;
     if (!confirm('Mettre à jour '+batch.length+' PDF dans le plan actuel ? '+
         batch.reduce((n,r)=>n+r.removals,0)+' emplacement(s) seront retirés.')) return;
-    pick.disabled=apply.disabled=true;
+    clear.disabled=pick.disabled=apply.disabled=true;
     ready.forEach(r=>r.box.disabled=true);
     let n=0;
     for (const r of batch) {
@@ -132,7 +165,10 @@
     }
     status.textContent=n+'/'+batch.length+' mise(s) à jour enregistrée(s). Réanalysez les PDF restants avant tout autre changement.';
     apply.hidden=true;
-    pick.disabled=false;
+    // The saved layout invalidates remaining previews. Allow fresh analysis.
+    ready=[];
+    seen.clear();
+    clear.disabled=pick.disabled=false;
     if (n) {
       savePlanSnapshot();
       refreshPlanUi();
