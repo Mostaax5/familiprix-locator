@@ -1,6 +1,7 @@
-import {ALL, VALUES, label, money, quantity} from './drawer.mjs';
-import {detectSheet, transform} from './sheet.mjs';
-import {loadReader, readRow} from './reader.mjs';
+import {ALL, sheetOrder, label, money, quantity, rollKeys, worth, face, unitLabel} from './drawer.mjs';
+import {printedLayout, transform} from './sheet.mjs';
+import {loadReader, readRow, readInk} from './reader.mjs';
+import {shiftLayouts} from './shift.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('preview');
@@ -9,11 +10,15 @@ const status = $('read-status');
 const frame = $('frame');
 const handles = [];
 let corners, capture, serial=0, mode;
+let banks=[], daily=false, drafts=[], selected=0;
+const reviewRows=()=>[...$('read-rows').children,...$('roll-rows').children];
 
 function step(name) {
   mode=name;
   $('crop').hidden = $('read').hidden = mode!=='crop';
   $('adjust').hidden = $('apply').hidden = $('review').hidden = mode!=='review';
+  $('shifts').hidden = mode!=='review' || banks.length!==2;
+  $('next-missing').hidden=true;
   dialog.scrollTop=0;
 }
 
@@ -112,9 +117,14 @@ async function openPhoto(file) {
     ctx.fillRect(0,0,w,h);
     ctx.drawImage(img,0,0,w,h);
     $('lines').value='10';
-    $('order').value='down';
-    corners=detectSheet(capture);
-    if (corners && validQuad(corners)) await read();
+    banks=[];drafts=[];daily=false;
+    const printed=printedLayout(capture);
+    $('order').value=printed && !printed.ascending?'down':'up';
+    corners=printed?.quad;
+    if(printed?.hasRolls)$('lines').value='15';
+    if (!corners) banks=shiftLayouts(ctx.getImageData(0,0,w,h));
+    if (banks.length) await selectShift(banks.length-1);
+    else if (corners && validQuad(corners)) await read();
     else {
       corners=[[.33*w,.12*h],[.67*w,.12*h],[.67*w,.88*h],[.33*w,.88*h]];
       adjust();
@@ -126,15 +136,32 @@ async function openPhoto(file) {
   }
 }
 
-function croppedRow(source,project,row,lines,width) {
+async function selectShift(index) {
+  if(mode==='review'){
+    if(selected===index)return;
+    drafts[selected]=reviewRows().map(row=>[row.querySelector('select')?.value,row.querySelector('input').value]);
+  }
+  daily=true;selected=index;
+  corners=banks[index].quad;
+  $('opening').setAttribute('aria-pressed',String(index===0));
+  $('closing').setAttribute('aria-pressed',String(index===1));
+  $('lines').value='10';
+  $('order').value='up';
+  await read();
+}
+
+function croppedRow(source,project,row,lines,width,preview=false) {
   const c=document.createElement('canvas');
   c.height=80;
   c.width=width;
   const ctx=c.getContext('2d',{willReadFrequently:true});
   const out=ctx.createImageData(width,80);
   for (let y=0;y<80;y++) for (let x=0;x<width;x++) {
-    const [px,py]=project((x+.5)/width,(row+(y+.5)/80)/lines);
-    const start=(Math.round(py)*source.width+Math.round(px))*4;
+    const f=(y+.5)/80;
+    const fraction=preview?1.45*f-.17:daily?1.23*f-.18:f;
+    const [px,py]=project((x+.5)/width,(row+fraction)/lines);
+    const start=(Math.max(0,Math.min(source.height-1,Math.round(py)))*source.width+
+      Math.max(0,Math.min(source.width-1,Math.round(px))))*4;
     const offset=(y*width+x)*4;
     for (let k=0;k<4;k++) out.data[offset+k]=source.data[start+k];
   }
@@ -145,41 +172,81 @@ function croppedRow(source,project,row,lines,width) {
 function reviewRow(photo, value, text, i) {
   const row=document.createElement('div');
   row.className='read-row';
-  const select=document.createElement('select');
-  select.setAttribute('aria-label','Valeur ligne '+(i+1));
-  for (const v of ALL) select.add(new Option(label(v),v));
-  select.value=value;
+  const roll=rollKeys.includes(value);
+  const select=document.createElement(roll?'span':'select');
+  if(roll) {
+    row.dataset.roll=value;
+    select.className='roll-label';
+    select.textContent=label(face(value));
+    const amount=document.createElement('small');
+    amount.textContent=label(worth(value))+' / roul.';
+    select.append(amount);
+  } else {
+    select.setAttribute('aria-label','Valeur ligne '+(i+1));
+    for (const v of ALL) select.add(new Option(label(v),v));
+    select.value=value;
+  }
   const input=document.createElement('input');
   input.inputMode='numeric';
+  input.enterKeyHint='next';
+  input.onkeydown=e=>{
+    if(e.key==='Enter'){e.preventDefault();nextMissing()}
+  };
   input.autocomplete='off';
   input.placeholder='?';
-  input.setAttribute('aria-label','Quantité ligne '+(i+1));
+  input.setAttribute('aria-label',roll?'Quantité · '+unitLabel(value):'Quantité ligne '+(i+1));
   input.value=text ?? '';
   input.onfocus=()=>input.select();
-  row.append(select,photo,input,document.createElement('output'));
-  $('read-rows').append(row);
+  const zoom=document.createElement(photo?'button':'span');
+  zoom.className='zoom-row';
+  zoom.setAttribute('aria-label','Agrandir la ligne '+(i+1));
+  zoom.setAttribute('aria-expanded','false');
+  if(photo) zoom.append(photo);
+  else {
+    zoom.className='';
+    zoom.removeAttribute('aria-expanded');
+    zoom.removeAttribute('aria-label');
+    zoom.textContent='Manuel';
+  }
+  zoom.onclick=()=>{
+    const open=row.classList.toggle('expanded');
+    zoom.setAttribute('aria-expanded',String(open));
+    zoom.setAttribute('aria-label',(open?'Réduire':'Agrandir')+' la ligne '+(i+1));
+    row.scrollIntoView({block:'nearest'});
+  };
+  row.append(select,zoom,input,document.createElement('output'));
+  $(roll?'roll-rows':'read-rows').append(row);
 }
 
 function validate() {
-  const counts={}, rows=[...$('read-rows').children];
-  const selected=rows.map(row=>row.querySelector('select').value);
+  const counts={}, rows=reviewRows();
+  const selected=rows.map(row=>row.dataset.roll || row.querySelector('select').value);
   let missing=0, total=0;
   for (const row of rows) {
     const select=row.querySelector('select'), input=row.querySelector('input');
-    const n=quantity(input.value), v=select.value;
+    const n=quantity(input.value), v=row.dataset.roll || select.value;
     const duplicate=selected.indexOf(v)!==selected.lastIndexOf(v);
-    select.setAttribute('aria-invalid',String(duplicate));
+    select?.setAttribute('aria-invalid',String(duplicate));
     input.setAttribute('aria-invalid',String(n===null));
-    row.querySelector('output').textContent=n===null?'?':money(v*n);
+    row.querySelector('output').textContent=n===null?'?':money(worth(v)*n);
     if (n===null || duplicate) missing++;
-    else { counts[v]=n; total+=n*v; }
+    else { counts[v]=n; total+=n*worth(v); }
   }
   const duplicates=new Set(selected).size!==rows.length;
   $('read-total').textContent=duplicates?'Chaque valeur doit être unique.':
     missing ? 'Lignes à compléter : '+missing+' (0 si vide)' : 'Total lu : '+money(total);
   $('verified').disabled=!!missing;
+  $('next-missing').hidden=!missing;
+  $('next-missing').textContent='Compléter ('+missing+')';
+  $('apply').hidden=!!missing;
   $('apply').disabled=!!missing || !$('verified').checked;
   return counts;
+}
+
+function nextMissing() {
+  const field=$('review').querySelector('[aria-invalid=true]') || $('verified');
+  field.focus();
+  field.scrollIntoView({block:'center'});
 }
 
 async function read() {
@@ -187,25 +254,41 @@ async function read() {
   step('busy');
   status.textContent='Lecture des quantités…';
   const lines=Number($('lines').value);
-  const order=$('order').value==='up'?-1:1;
-  const values=lines>10 ? ALL.slice() : VALUES.slice();
-  if (order<0) values.reverse();
+  const values=sheetOrder(lines,$('order').value==='up');
   const project=transform(corners);
   const length=(i,j)=>Math.hypot(...corners[i].map((x,k)=>x-corners[j][k]));
   const ratio=(length(0,1)+length(2,3))/(length(0,3)+length(1,2))*lines;
-  const width=Math.max(40,Math.min(720,Math.round(80*ratio)));
+  const width=Math.max(40,Math.min(720,Math.round(80*ratio/(daily?1.23:1))));
   let predict;
   try { predict=await loadReader(); } catch { /* Crops remain available for manual review. */ }
   if (id!==serial || !dialog.open) return;
   const source=capture.getContext('2d').getImageData(0,0,capture.width,capture.height);
   $('read-rows').replaceChildren();
+  $('roll-rows').replaceChildren();
+  $('roll-review').hidden=!daily && lines!==15;
   for (let i=0;i<lines;i++) {
     const part=croppedRow(source,project,i,lines,width);
-    reviewRow(part.canvas,values[i],predict ? readRow(part.pixels,predict) : null,i);
+    const saved=drafts[selected]?.[i];
+    const text=saved?saved[1]:predict?(daily?readInk:readRow)(part.pixels,predict):null;
+    const preview=daily?croppedRow(source,project,i,lines,Math.round(width*1.23/1.45),true):part;
+    reviewRow(preview.canvas,saved?saved[0]:values[i],text,i);
+  }
+  if(daily) {
+    const rolls=banks[selected].rolls;
+    const rollMap=rolls && transform(rolls);
+    for(const [i,key] of rollKeys.entries()){
+      const part=rollMap && croppedRow(source,rollMap,i,5,400);
+      const saved=drafts[selected]?.[lines+i];
+      const text=saved?saved[1]:part && predict?readInk(part.pixels,predict):null;
+      const preview=rollMap && croppedRow(source,rollMap,i,5,340,true);
+      reviewRow(preview?.canvas,key,text,lines+i);
+    }
   }
   $('verified').checked=false;
   status.textContent=predict?'À confirmer · Comparez chaque quantité à la photo et vérifiez l’ordre des valeurs.':
     'Lecture automatique indisponible. Saisissez les quantités visibles.';
+  if(daily) status.textContent=(banks.length===1?'Une seule colonne détectée. Vérifiez le quart. ':'')+
+    '5 ¢ à 100 $ · Rouleaux en bas. Vérifiez les quantités et les lignes vides (0).';
   step('review');
   validate();
 }
@@ -228,6 +311,7 @@ export function setupPhoto(applyCounts) {
     corners=null;
     canvas.width=canvas.height=1;
     $('read-rows').replaceChildren();
+    $('roll-rows').replaceChildren();
     $('read-total').textContent='';
   };
   $('rotate').onclick=()=>{
@@ -244,9 +328,19 @@ export function setupPhoto(applyCounts) {
     draw();
   };
   $('lines').onchange=draw;
-  $('read').onclick=read;
+  $('opening').onclick=()=>selectShift(0);
+  $('next-missing').onclick=nextMissing;
+  $('closing').onclick=()=>selectShift(1);
+  $('read').onclick=()=>{drafts=[];banks=[];daily=false;read()};
   $('adjust').onclick=adjust;
-  $('read-rows').oninput=()=>{ $('verified').checked=false; validate(); };
+  $('read-rows').oninput=$('roll-rows').oninput=()=>{ $('verified').checked=false; validate(); };
+  $('no-rolls').onclick=()=>{
+    const inputs=[...$('roll-rows').querySelectorAll('input')];
+    if(inputs.some(i=>i.value && i.value!=='0') && !confirm('Mettre tous les rouleaux à zéro ?'))return;
+    for(const input of inputs)input.value='0';
+    $('verified').checked=false;
+    validate();
+  };
   $('verified').onchange=validate;
   $('apply').onclick=()=>{
     const counts=validate();

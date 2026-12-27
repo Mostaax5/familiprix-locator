@@ -68,10 +68,14 @@
     <button data-close aria-label="Annuler" title="Annuler">{{ icon('x') }}</button>
   </div>
   <p id="read-status" role="status"></p>
+  <div id="shifts" hidden>
+    <button id="opening" aria-pressed="false">Début du quart</button>
+    <button id="closing" aria-pressed="true">Fin du quart</button>
+  </div>
   <div id="crop" hidden>
     <div class="actions">
-      <label>Lignes<select id="lines">{% for i in range(1,13) %}<option{% if i==10 %} selected{% endif %}>{{ i }}</option>{% endfor %}</select></label>
-      <label>Ordre<select id="order"><option value="down">Billets en haut</option><option value="up">Pièces en haut</option></select></label>
+      <label>Lignes<select id="lines">{% for i in range(1,13) %}<option{% if i==10 %} selected{% endif %}>{{ i }}</option>{% endfor %}<option value="15">15</option></select></label>
+      <label>Ordre<select id="order"><option value="up">Pièces en haut</option><option value="down">Billets en haut</option></select></label>
       <button class="outline" id="rotate" aria-label="Tourner la photo" title="Tourner la photo">{{ icon('rotate-cw') }}</button>
     </div>
     <div id="frame"><canvas id="preview"></canvas></div>
@@ -79,6 +83,13 @@
   <div id="review" hidden>
     <div class="read-row caption"><span>Valeur</span><span>Photo</span><span>Quantité</span><span>Montant</span></div>
     <div id="read-rows"></div>
+    <section id="roll-review" hidden>
+      <div class="result-title">
+        <h2>Rouleaux</h2>
+        <button id="no-rolls" class="outline">Aucun rouleau</button>
+      </div>
+      <div id="roll-rows"></div>
+    </section>
     <p id="read-total"></p>
     <label class="confirm"><input type="checkbox" id="verified">J’ai vérifié les valeurs et les quantités.</label>
   </div>
@@ -86,6 +97,7 @@
     <button data-close>Annuler</button>
     <button id="adjust" class="outline" hidden>Recadrer</button>
     <button id="read" class="primary" hidden>Lire la colonne</button>
+    <button id="next-missing" class="primary" hidden>Compléter</button>
     <button id="apply" class="primary" hidden>Appliquer</button>
   </div>
 </dialog>

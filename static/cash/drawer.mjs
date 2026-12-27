@@ -1,9 +1,21 @@
 // Values and amounts are always integer Canadian cents.
 export const VALUES = [10000, 5000, 2000, 1000, 500, 200, 100, 25, 10, 5];
 export const ALL = [...VALUES, 50, 1].sort((a, b) => b - a);
+export const ROLLS = {roll5:40, roll10:50, roll25:40, roll100:25, roll200:25};
+export const rollKeys = Object.keys(ROLLS);
+export function sheetOrder(lines=15, ascending=true) {
+  const values=(lines===11 || lines===12 ? ALL : VALUES).slice();
+  if (ascending) values.reverse();
+  return lines===15 ? values.concat(rollKeys) : values.slice(0,lines);
+}
+// Keep each roll intact. Prefer withdrawing bills, then rolls, then loose change.
+const units = [...ALL.slice(0,5), ...rollKeys.slice().reverse(), ...ALL.slice(5)];
+export const face = key => key in ROLLS ? Number(key.slice(4)) : Number(key);
+export const worth = key => face(key) * (ROLLS[key] ?? 1);
 export const MAX_FLOAT = 1000000;
 export const MAX_COUNT = 9999;
 export const label = cents => cents >= 100 ? (cents / 100) + ' $' : cents + ' ¢';
+export const unitLabel = key => (key in ROLLS ? 'Rouleau de ' : '') + label(face(key));
 const cad = new Intl.NumberFormat('fr-CA', {style:'currency', currency:'CAD'});
 export const money = cents => cad.format(cents / 100);
 
@@ -18,10 +30,11 @@ export function quantity(raw) {
 
 export function splitDrawer(counts, target) {
   if (!Number.isInteger(target) || target < 0 || target > MAX_FLOAT) throw new RangeError('float');
-  const rows = ALL.map(value => {
-    const count = counts[value] ?? 0;
+  const rows = units.map(key => {
+    const count = counts[key] ?? 0;
+    const value = worth(key);
     if (!Number.isInteger(count) || count < 0 || count > MAX_COUNT) throw new RangeError('quantity');
-    return {value, count, subtotal:count * value};
+    return {key, value, count, subtotal:count * value};
   }).filter(row => row.count);
   const total = rows.reduce((sum, row) => sum + row.subtotal, 0);
   const result = {total, target, rows, difference:total - target};

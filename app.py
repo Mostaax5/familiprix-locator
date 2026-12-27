@@ -233,7 +233,7 @@ def _asset_version():
         "templates/catalogue.html", "static/catalogue.css", "static/catalogue/app.js",
         "templates/cash.html", "static/cash/cash.css", "static/cash/cash.mjs",
         "static/cash/drawer.mjs", "static/cash/photo.mjs", "static/cash/reader.mjs",
-        "static/cash/digits.bin", "static/cash/sheet.mjs",
+        "static/cash/digits.bin", "static/cash/sheet.mjs", "static/cash/shift.mjs",
         "templates/scan.html", "static/catalogue/scan-page.js", "static/catalogue/scan.css",
         "static/catalogue/view.js", "static/catalogue/scanner.js", "static/catalogue/retail-code.js",
         "static/catalogue/barcode-worker.js",

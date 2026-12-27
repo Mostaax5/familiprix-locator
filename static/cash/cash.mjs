@@ -1,4 +1,5 @@
-import {VALUES, ALL, MAX_FLOAT, amount, quantity, money, label, splitDrawer} from './drawer.mjs';
+import {VALUES, ALL, MAX_FLOAT, amount, quantity, money, label, splitDrawer,
+        ROLLS, rollKeys, face, worth, unitLabel, sheetOrder} from './drawer.mjs';
 import {setupPhoto} from './photo.mjs';
 import {makeSheet} from './sheet.mjs';
 
@@ -14,13 +15,16 @@ function group(name, symbol, values) {
     '</h2><span>Quantité</span><span>Montant</span></div>';
   for (const value of values) {
     const row = document.createElement('div');
-    const text = label(value);
+    const text = unitLabel(value);
+    const caption = value in ROLLS ?
+      ROLLS[value]+' × '+label(face(value))+'<small>'+label(worth(value))+' / roul.</small>' : text;
     row.className = 'count-row';
-    row.innerHTML = '<label for="qty-'+value+'">'+text+'</label>'+
+    row.innerHTML = '<label for="qty-'+value+'">'+caption+'</label>'+
       '<div class="stepper"><button aria-label="Retirer un '+text+'" title="Retirer un '+text+'">'+icon('minus')+'</button>'+
       '<input inputmode="numeric" autocomplete="off" id="qty-'+value+'" placeholder="0" enterkeyhint="next">'+
       '<button aria-label="Ajouter un '+text+'" title="Ajouter un '+text+'">'+icon('plus')+'</button></div><output for="qty-'+value+'"></output>';
     const input = row.querySelector('input');
+    if (value in ROLLS) input.setAttribute('aria-label','Nombre de rouleaux de '+label(face(value)));
     inputs.set(value, input);
     input.addEventListener('input', calculate);
     input.addEventListener('focus', () => input.select());
@@ -45,8 +49,15 @@ function group(name, symbol, values) {
   entries.append(section);
   return section;
 }
-group('Billets','banknote',VALUES.slice(0,5));
-group('Pièces','coins',VALUES.slice(5));
+const order=sheetOrder();
+const jumpRolls=document.createElement('button');
+jumpRolls.className='outline';
+jumpRolls.type='button';
+jumpRolls.onclick=()=>inputs.get(rollKeys[0]).focus();
+entries.before(jumpRolls);
+group('Pièces','coins',order.slice(0,5));
+group('Billets','banknote',order.slice(5,10));
+group('Rouleaux','coins',rollKeys).className='rolls';
 const extra = group('Autres','coins',ALL.filter(v => !VALUES.includes(v)));
 function rare(visible) {
   extra.hidden = !visible;
@@ -69,12 +80,15 @@ function reconcile() {
 
 function calculate() {
   const counts = {};
+  let total = 0;
   let valid = true;
   for (const [v,input] of inputs) {
     const n = quantity(input.value || '0');
     const row = input.closest('.count-row');
     input.setAttribute('aria-invalid', String(n === null));
-    row.querySelector('output').textContent = n === null ? 'Invalide' : money(v*n);
+    const subtotal = worth(v)*n;
+    row.querySelector('output').textContent = n === null ? 'Invalide' : money(subtotal);
+    total += subtotal;
     row.querySelector('button').disabled = !n;
     row.querySelector('button:last-child').disabled = n === null || n >= 9999;
     row.classList.toggle('filled',n>0);
@@ -88,7 +102,9 @@ function calculate() {
   const empty = result && ![...inputs.values()].some(input => input.value);
   const exact = result?.state === 'exact';
   const short = !empty && result?.state === 'short';
-  $('total').textContent = valid ? money(ALL.reduce((s,v)=>s+v*counts[v],0)) : '...';
+  $('total').textContent = valid ? money(total) : '...';
+  const rollTotal=rollKeys.reduce((sum,k)=>sum+worth(k)*counts[k],0);
+  jumpRolls.textContent='Rouleaux · '+(rollKeys.some(k=>counts[k]===null)?'Quantité invalide':money(rollTotal))+' ↓';
   $('action').textContent = short ? 'À ajouter' : empty || exact ? 'À retirer' : 'Retrait';
   $('surplus').textContent = !result ? '...' : empty ? money(0) : exact || short ? money(Math.abs(result.difference)) : 'Change requis';
   $('remaining-label').textContent = exact ? 'À garder' : 'Fonds cible';
@@ -117,12 +133,14 @@ function calculate() {
     for (const box of plan.querySelectorAll('input:checked')) remaining -= Number(box.value);
     $('progress').textContent = remaining ? 'Reste à retirer : '+money(remaining) : 'Retrait vérifié · Fonds : '+money(target);
   };
-  for (const {value, remove, keep, count} of result.rows) {
+  const positions=[...inputs.keys()];
+  result.rows.sort((a,b)=>positions.indexOf(a.key)-positions.indexOf(b.key));
+  for (const {key, value, remove, keep, count} of result.rows) {
     const row = plan.tBodies[0].insertRow();
-    row.insertCell().textContent = label(value);
+    row.insertCell().textContent = unitLabel(key);
     const out = row.insertCell();
     if (remove) {
-      out.innerHTML = '<label><input type="checkbox" value="'+remove*value+'" aria-label="'+remove+' × '+label(value)+' retirés">'+
+      out.innerHTML = '<label><input type="checkbox" value="'+remove*value+'" aria-label="'+remove+' × '+unitLabel(key)+' retirés">'+
         '<span>'+remove+'<small>'+money(remove*value)+'</small></span></label>';
       out.querySelector('input').onchange = progress;
     } else out.textContent = exact ? '0' : '—';
@@ -152,8 +170,10 @@ $('sheet').onclick = () => {
 $('print-sheet').onclick = () => window.print();
 document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => button.closest('dialog').close());
 setupPhoto(counts => {
-  if ([...inputs.values()].some(i=>i.value && i.value!=='0') && !confirm('Remplacer le décompte actuel par les quantités vérifiées ?')) return false;
-  for (const [v,input] of inputs) input.value = counts[v] === undefined ? '' : String(counts[v]);
+  const replaceRolls=rollKeys.some(key=>key in counts);
+  const affected=[...inputs].filter(([key])=>replaceRolls || !(key in ROLLS));
+  if (affected.some(([,i])=>i.value && i.value!=='0') && !confirm('Remplacer le décompte actuel par les quantités vérifiées ?')) return false;
+  for (const [v,input] of affected) input.value = counts[v] === undefined ? '' : String(counts[v]);
   rare(50 in counts || 1 in counts);
   calculate();
   return true;

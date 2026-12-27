@@ -67,6 +67,9 @@ p { color:var(--muted); margin-block:5px }
 .stepper button:last-child { border-radius:0 7px 7px 0; border:1px solid #cbd5df; border-left:0 }
 .count-row output { color:var(--muted) }
 .filled output { color:var(--ink); font-weight:650 }
+.rolls small,.roll-label small { display:block; font-size:13px; font-weight:500; color:var(--muted) }
+.rolls h2 { font-size:16px }
+@media(max-width:900px) { .rolls .icon { display:none } }
 #rare { color:#155d9b; margin-top:8px }
 #result { position:sticky; top:16px }
 .result-title { border-bottom:1px solid var(--line); min-height:52px; padding-bottom:6px }
@@ -90,6 +93,9 @@ dialog::backdrop { background:rgba(16,27,38,.55) }
 .dialog-footer { bottom:0; justify-content:flex-end; border-top:1px solid var(--line) }
 .dialog-footer button:first-child { margin-right:auto }
 #read-status,#read-total { margin-block:14px }
+#shifts:not([hidden]) { display:flex; gap:4px; margin-bottom:10px }
+#shifts button { flex:1; background:#eef2f6; padding-inline:4px }
+#shifts [aria-pressed=true] { color:white; background:#006858 }
 #read-total { text-align:right; color:var(--ink); font-weight:700 }
 #crop .actions { align-items:end; justify-content:center }
 #crop select { padding-inline:6px }
@@ -100,6 +106,11 @@ dialog::backdrop { background:rgba(16,27,38,.55) }
 .read-row { grid-template-columns:1fr 1.5fr 1fr 1.1fr }
 .read-row input,.read-row select { padding-inline:4px; border-radius:6px }
 .read-row canvas { width:100%; height:50px; object-fit:contain; background:#f5f8fa }
+.zoom-row { padding:0; overflow:hidden; cursor:zoom-in }
+.read-row.expanded .zoom-row { grid-column:1/-1; grid-row:2; cursor:zoom-out }
+.read-row.expanded canvas { height:auto; max-height:160px }
+.read-row.expanded input { grid-column:2/4 }
+.read-row { scroll-margin-block:70px }
 .confirm { cursor:pointer; padding:6px 0 18px; font-weight:600 }
 @media (max-width:900px) {
   .work { gap:3% }
@@ -130,6 +141,8 @@ dialog::backdrop { background:rgba(16,27,38,.55) }
   .dialog-footer button,.dialog-footer button.primary { padding-inline:7px; font-size:15px }
 }
 @media (max-width:370px) {
+  .rolls h2 { font-size:13px }
+  .rolls .count-row { grid-template-columns:74px minmax(132px,1fr) 76px }
   h2 { font-size:16px }
   .caption .icon { display:none }
   .count-row { grid-template-columns:55px minmax(138px,1fr) 86px; font-size:14px }

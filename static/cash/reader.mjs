@@ -84,6 +84,67 @@ function normalize(mask,w,x0,x1,y0,y1) {
   return output;
 }
 
+// Blue ink on the daily form often crosses the printed underline.
+// Suppress the preceding row and re-run with different contrast cutoffs.
+function inkTrial({data,width:w,height:h}, predict,threshold,cut) {
+  const mask=new Uint8Array(w*h), cols=new Uint16Array(w);
+  const top=Math.round(h*cut);
+  for(let i=top*w;i<mask.length;i++) {
+    const j=i*4;
+    const blue=data[j+2]-data[j+1];
+    if(blue>=8 && data[j+2]-data[j]>0 && data[j+1]<threshold) {
+      mask[i]=1;
+      cols[i%w]++;
+    }
+  }
+  const runs=[];
+  for(let x=0;x<w;x++){
+    if(cols[x]<3) continue;
+    const start=x;
+    while(x<w && cols[x]>=3)x++;
+    if(x-start<4)continue;
+    const collect=(a,b)=>{
+      let y0=h,y1=-1,count=0;
+      for(let i=a;i<=b;i++) for(let y=top;y<h;y++) if(mask[y*w+i]){
+        y0=Math.min(y0,y);y1=Math.max(y1,y);count++;
+      }
+      if(y1-y0<19 || count<85)return;
+      if(b-a>1.42*(y1-y0)){
+        let split=0,min=Infinity;
+        for(let i=Math.ceil(a+(b-a)*.26);i<b-(b-a)*.26;i++){
+          const cost=cols[i]+cols[i-1]+cols[i+1]+Math.abs((b+a)/2-i)*.7;
+          if(cost<min) {split=i;min=cost}
+        }
+        if(min<(y1-y0)*1.3){
+          collect(a,split-1);collect(split,b);return;
+        }
+      }
+      runs.push([a,b,y0,y1]);
+    };
+    collect(start,x-1);
+  }
+  if(!runs.length || runs.length>4)return null;
+  let text='',score=1;
+  for(const [x0,x1,y0,y1] of runs){
+    const result=predict(normalize(mask,w,x0,x1,y0,y1));
+    score=Math.min(score,result.score);
+    text+=result.digit;
+  }
+  return {text,score};
+}
+
+export function readInk(image,predict) {
+  const votes=new Map();
+  for(const threshold of [88,98,108]) for(const cut of [.24,.30]){
+    const guess=inkTrial(image,predict,threshold,cut);
+    if(!guess || guess.score<.96 || /^0\d/.test(guess.text))continue;
+    votes.set(guess.text,(votes.get(guess.text)||0)+1);
+  }
+  if(votes.size!==1)return null;
+  const [[text,n]]=votes;
+  return n>=4?text:null;
+}
+
 export function readRow({data,width:w,height:h}, predict) {
   const gray=new Uint8Array(w*h);
   // Smooth local paper brightness to tolerate a shadow on one side of a row.

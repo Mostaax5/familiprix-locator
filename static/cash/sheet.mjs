@@ -1,4 +1,4 @@
-import {VALUES, label} from './drawer.mjs';
+import {sheetOrder, unitLabel} from './drawer.mjs';
 
 // Logical print coordinates are also used for perspective correction.
 export const marks = [[54,155],[706,155],[706,925],[54,925]];
@@ -21,18 +21,23 @@ export function makeSheet() {
   for (const [x,y] of marks) ctx.fillRect(x-17,y-17,34,34);
   // A smaller registration square identifies the first row even upside down.
   ctx.fillRect(86,147,16,16);
+  // Second registration mark distinguishes the 15-row sheet from old copies.
+  ctx.fillRect(658,147,16,16);
+  // New sheets start with coins. Older printed copies start with bills.
+  ctx.fillRect(626,147,16,16);
   ctx.textAlign = 'center';
   ctx.font = 'bold 19px Arial';
   ctx.fillText('Valeur',189,165);
   ctx.fillText('Quantité',380,165);
   ctx.fillText('Montant',585,165);
   ctx.strokeStyle = '#8a8a8a';
-  ctx.font = 'bold 25px Arial';
-  for (const [i,value] of VALUES.entries()) {
-    const y = 190+i*70;
-    ctx.strokeRect(104,y,552,70);
-    ctx.strokeRect(270,y,220,70);
-    ctx.fillText(label(value),187,y+44);
+  const keys=sheetOrder(), height=700/keys.length;
+  for (const [i,key] of keys.entries()) {
+    const y = 190+i*height;
+    ctx.strokeRect(104,y,552,height);
+    ctx.strokeRect(270,y,220,height);
+    ctx.font = i<10?'bold 23px Arial':'bold 17px Arial';
+    ctx.fillText(unitLabel(key),187,y+30,155);
   }
   ctx.font = 'bold 18px Arial';
   ctx.fillText('Total : _________________ $',494,933);
@@ -54,7 +59,7 @@ export function transform([a,b,c,d]) {
   };
 }
 
-export function detectSheet(canvas) {
+export function printedLayout(canvas) {
   const w = canvas.width, h = canvas.height;
   const pixels = canvas.getContext('2d').getImageData(0,0,w,h).data;
   const mask = new Uint8Array(w*h);
@@ -99,8 +104,15 @@ export function detectSheet(canvas) {
       const c = opposite(b), d = opposite(a);
       if (!c || !d || dist(c.p,d.p)<width*.57 || dist(c.p,d.p)>width*1.55) continue;
       const map = transform([a.p,b.p,c.p,d.p]);
-      return column.map(([x,y])=>map((x-54)/652,(y-155)/770));
+      const extra=map(612/652,0);
+      const hasRolls=squares.some(m=>m.s>.31*b.s && m.s<.68*b.s && dist(extra,m.p)<.38*b.s);
+      const ascending=squares.some(m=>m.s>.31*b.s && m.s<.68*b.s && dist(map(580/652,0),m.p)<.38*b.s);
+      return {quad:column.map(([x,y])=>map((x-54)/652,(y-155)/770)),hasRolls:hasRolls||ascending,ascending};
     }
   }
   return null;
+}
+
+export function detectSheet(canvas) {
+  return printedLayout(canvas)?.quad ?? null;
 }
