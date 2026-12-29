@@ -7,13 +7,16 @@ import json
 import secrets
 import threading
 from urllib.parse import urlsplit
-from flask import Flask, render_template, send_from_directory, jsonify, request, g
+from flask import Flask, render_template, send_from_directory, jsonify, request, g, redirect
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 import public_demo
 
 # Select the isolated data source before importing any DB, AI or backup clients.
 _DEMO_PATH = public_demo.configure()
+_TEAM_GATEWAY = bool(_DEMO_PATH and os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/") ==
+                     "https://familiprix-locator.onrender.com")
+_TEAM_URL = "https://br-sparkling-resonance-bmfnkg3i-equipe.compute.c-18.us-east-1.aws.neon.tech/"
 _PRIVATE_STORE = os.environ.get("APP_ACCESS_MODE") == "private-store"
 if _PRIVATE_STORE:
     # Never turn a typo in a recovery deployment into an empty local database.
@@ -260,16 +263,29 @@ ASSET_VERSION = _asset_version()
 
 @app.route("/")
 def index():
+    if _TEAM_GATEWAY:
+        return redirect(_TEAM_URL)
     return render_template("catalogue.html", asset_version=ASSET_VERSION, store_config=configured_store())
 
 
 @app.route("/operations")
 def operations():
+    if _TEAM_GATEWAY:
+        return redirect(_TEAM_URL + "operations")
+    return render_template("index.html", asset_version=ASSET_VERSION, store_config=configured_store())
+
+
+@app.get("/demo")
+def isolated_demo():
+    if not _DEMO_PATH:
+        return "", 404
     return render_template("index.html", asset_version=ASSET_VERSION, store_config=configured_store())
 
 
 @app.get("/scan")
 def scan():
+    if _TEAM_GATEWAY:
+        return redirect(_TEAM_URL)
     return render_template("scan.html", asset_version=ASSET_VERSION, store_config=configured_store())
 
 
@@ -306,9 +322,21 @@ def healthz():
     return readyz()
 
 
+def _gateway_readiness():
+    # This instance serves the calculator and redirects. Do not warm a
+    # disposable SQLite catalogue or wake the remote DB on every probe.
+    assets = ("templates/cash.html", "static/cash/cash.mjs", "static/cash/drawer.mjs",
+              "static/cash/reader.mjs", "static/cash/shift.mjs", "static/cash/sheet.mjs",
+              "static/cash/photo.mjs", "static/cash/digits.bin", "static/cash/cash.css")
+    ready = all(os.path.isfile(os.path.join(app.root_path, path)) for path in assets)
+    return jsonify(ok=ready, role="gateway", catalogue_health=_TEAM_URL+"readyz"), 200 if ready else 503
+
+
 @app.route("/readyz")
 def readyz():
     """Tell Render when this revision is ready for employee traffic."""
+    if _TEAM_GATEWAY:
+        return _gateway_readiness()
     if os.environ.get('LEGACY_CATALOGUE_MAINTENANCE', '0') != '1':
         from catalogue.service import readiness as catalogue_ready, start_warmup
         if not DB_BOOT_PENDING:

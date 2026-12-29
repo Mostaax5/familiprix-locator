@@ -7,6 +7,26 @@ import sys
 from public_demo import requested
 
 
+def test_render_routes_to_read_only_team_not_demo(tmp_path):
+    host = "https://familiprix-locator.onrender.com"
+    env = dict(os.environ, APP_START_SERVICES="0", APP_ACCESS_MODE="public-demo",
+               RENDER_EXTERNAL_URL=host, APP_EXTERNAL_URL=host, PYTHONUTF8="1",
+               _LOCATOR_SANDBOX_DIR=str(tmp_path))
+    subprocess.run([sys.executable, "-c", """
+import os
+from app import app, _TEAM_URL
+client = app.test_client()
+def read(path):
+    return client.get(path,base_url=os.environ['RENDER_EXTERNAL_URL'])
+for path,suffix in [('/', ''),('/scan',''),('/operations?token=secret','operations')]:
+    r=read(path)
+    assert r.status_code==302 and r.location==_TEAM_URL+suffix
+assert 'roll-review' in read('/caisse').text
+assert 'data-public-demo' in read('/demo').text
+assert read('/readyz').json==dict(ok=True,role='gateway',catalogue_health=_TEAM_URL+'readyz')
+"""], cwd=Path(__file__).resolve().parents[1], env=env, check=True, timeout=40)
+
+
 def test_demo_is_not_a_database_failure_or_request_fallback():
     host = "https://familiprix-locator.onrender.com"
     assert not requested({"DATABASE_URL": "broken", "HTTP_HOST": host})

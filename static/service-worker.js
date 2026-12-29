@@ -1,6 +1,5 @@
-const CACHE_NAME = 'familiprix-locator-v36';
+const CACHE_NAME = 'familiprix-locator-v37';
 const OFFLINE_CACHE = [
-  '/',
   '/manifest.json',
   '/static/icon.svg'
 ];
@@ -23,6 +22,10 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  // A navigation to the team site may redirect across origins. Let the
+  // browser handle it; never substitute a cached demo for a store catalogue.
+  if (event.request.mode === 'navigate' && ['/', '/operations', '/scan'].includes(url.pathname)
+      && url.hostname === 'familiprix-locator.onrender.com') return;
 
   // ES module dependencies have stable paths. Revalidate them instead of
   // mixing a newly deployed entry point with an older cached dependency.

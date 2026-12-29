@@ -1,17 +1,11 @@
-# Render's free tier spins the app down after ~15 idle minutes; the next visitor
-# then waits ~1 minute for a cold start ("the app takes forever to load").
-# Ping every 10 minutes AROUND THE CLOCK: one always-on service uses ~744 of the
-# 750 free instance hours per month, so there is no reason to let it sleep — the
-# store-hours-only window made every night-time work session start with a cold
-# minute.
-name: Keep Render app warm
+name: Store availability
 
 permissions:
   contents: read
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "17 0,2,10,12,14,16,18,20,22 * * *"
   workflow_dispatch: {}
 
 jobs:
@@ -19,5 +13,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Ping the app
-        run: curl -fsS --max-time 90 https://familiprix-locator.onrender.com/healthz > /dev/null || true
+      - name: Check the public entry point, cash sheet and live store catalogue
+        shell: bash
+        run: |
+          set -euo pipefail
+          render=https://familiprix-locator.onrender.com
+          team=https://br-sparkling-resonance-bmfnkg3i-equipe.compute.c-18.us-east-1.aws.neon.tech
+          curl -fsS --max-time 90 "$render/readyz" | jq -e '.ok and .role == "gateway"'
+          test "$(curl -fsS --max-time 12 -o /dev/null -w '%{redirect_url}' "$render/operations")" = "$team/operations"
+          curl -fsS --max-time 12 "$render/caisse" | grep 'id="roll-review"'
+          curl -fsS --max-time 40 "$team/readyz" | jq -e '.ok and (.stale == false) and .plans >= 85 and .products >= 10000'
+          curl -fsS --max-time 12 -H "Origin: $team" -H 'Content-Type: application/json' \
+            -d '{"q":"063848907665"}' "$team/search" | jq -e '.rows | any(.name | contains("BIOMEDIC"))'
